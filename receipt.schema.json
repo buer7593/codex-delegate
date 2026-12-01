@@ -1,0 +1,9 @@
+{
+  "type": "object",
+  "properties": {
+    "taskStatus": { "type": "string", "enum": ["done", "blocked"] },
+    "summary": { "type": "string", "description": "实际改动、执行过的验证、结果及阻塞" }
+  },
+  "required": ["taskStatus", "summary"],
+  "additionalProperties": false
+}

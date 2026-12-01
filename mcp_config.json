@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "worker": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/delegate.mjs"],
+      "env": {
+        "CODEX_DELEGATE_ROOTS": "[]"
+      },
+      "timeoutSeconds": 640
+    }
+  }
+}

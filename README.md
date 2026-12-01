@@ -1,0 +1,65 @@
+# Codex 一键派活
+
+用于 Antigravity 的本地派活插件。Gemini 负责方案、任务单和独立验收，Codex 负责定位、修改和测试。派活控制台集中管理模型、推理强度、执行开关、超时和额度显示。
+
+## 功能
+
+- **Codex 派活**支持 ChatGPT 账号和本地 Magpie 路由，返回结构化结果、文件变动事件和命令退出状态。
+- **工作区边界**使用项目目录白名单、工作区互斥锁和 Codex 沙盒。默认只读，写入需要显式授权。
+- **同任务续聊**按工作区、Antigravity 对话 ID 和任务编号归组。同一对话可以管理多个任务，续聊入口持续有效，直到显式结束。
+- **派活控制台**展示 Codex 额度、DeepSeek 本地用量和余额，支持主题、自定义横幅以及适用模型的极速模式。
+- **DSH 子代理**可选用 DeepSeek 或 Qwen。运行 DSH 派活需要 Windows PowerShell 和本机已配置的 DSH CLI。
+
+## 安装与配置
+
+需要 Antigravity、Node.js 22 或更新版本，以及已登录的本机 Codex CLI。首次安装时，把仓库克隆到 Antigravity 插件目录。在已有同名插件的机器上，可先克隆到单独目录比对本机配置。
+
+```powershell
+$plugins = Join-Path $env:USERPROFILE '.gemini/config/plugins'
+New-Item -ItemType Directory -Force $plugins | Out-Null
+$plugin = Join-Path $plugins 'codex-delegate'
+git clone https://github.com/buer7593/codex-delegate.git $plugin
+Set-Location $plugin
+npm ci
+npm run build:ui
+```
+
+编辑安装目录中的 `mcp_config.json`，在 `mcpServers.worker.env.CODEX_DELEGATE_ROOTS` 填入允许派活的父目录。例如，`"[\"D:/Projects\"]"` 允许派到 `D:/Projects/my-app` 等项目子目录。模板的默认白名单为空，需要在首次派活前配置。
+
+| 配置 | 用途 |
+| --- | --- |
+| `CODEX_DELEGATE_ROOTS` | 允许的父目录，格式为 JSON 数组字符串。实际工作区必须是其中一个目录的子目录。 |
+| `CODEX_DELEGATE_EXE` | Codex 或 Magpie 路由版 CLI 的实际可执行文件路径，留空时从 `PATH` 找 `codex`。 |
+| `CODEX_DELEGATE_NATIVE_EXE` | 使用 ChatGPT 账号时可选的原生 Codex 可执行文件路径。 |
+| `CODEX_HOME` | 可选的 Codex 配置与会话目录，使用本机实际路径。 |
+| `CODEX_DELEGATE_WINDOWS_SANDBOX` | Windows 下自定义的 Codex 沙盒配置，缺省时沿用 CLI 默认行为。 |
+| `DSH_HOME`、`DSH_CLI_PATH` | 可选的 DSH 数据目录与 CLI 路径。 |
+
+在 Antigravity 的「自定义 → 已安装」确认插件已启用。修改 MCP 配置或更新工具接口后，到「MCP Servers」重启 `codex-delegate_worker`。从侧栏打开「派活控制台」可以选择提供方、模型和推理强度。
+
+## 派活与续聊
+
+使用 `/codex-delegate`，或说「给 Codex 派活」。Gemini 写清目标、改动范围和验收标准，Codex 在同一轮完成定位、修改和测试。Gemini 拿到结果后，独立查看关键差异并复跑必要的测试。
+
+| 操作 | 参数 |
+| --- | --- |
+| 一次性派活 | 提供 `workspace` 和 `task`，需要写入时显式用 `mode: workspace-write`。 |
+| 保存同任务会话 | 提供当前 `conversationId`、自定的 `sessionKey` 和 `sessionAction: start`。 |
+| 补测或返工 | 用原工作区、对话 ID、任务编号调用 `resume`，提供方、模型和读写模式保持匹配。 |
+| 明确结束任务 | 用原工作区、对话 ID、任务编号调用 `finish`。该操作只更新本地索引，Codex 原始会话历史仍可保留。 |
+
+跨对话交接时，可在交接文档记下原工作区、原对话 ID 和任务编号。当用户明确要求接续原任务时，用交接里的原值调用 `resume`。本地续聊与服务端提示词缓存分别管理。
+
+## 开发与验证
+
+```powershell
+npm ci
+npm run build:ui
+npm test
+```
+
+`delegate.mjs` 注册派活 MCP 工具，`task-sessions.mjs` 管理本地续聊索引，`model-settings.mjs` 和 `desk-backend.mjs` 提供控制台数据，`ui/` 保存控制台源码。构建生成 `ui/model-settings.html`。测试使用隔离的模拟 Codex 进程检查默认派活、会话隔离和显式结束流程。
+
+## 上游署名
+
+控制台、横幅资源和 DSH 部分基于 [Antigravity-codex-dsh-desk](https://github.com/nianuo/Antigravity-codex-dsh-desk)。上游版权与 MIT 许可保留在 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。

@@ -1,0 +1,13 @@
+node_modules/
+/ui/model-settings.html
+/.locks/
+/task-sessions/
+/data/
+/settings.json
+/model-settings.json
+/custom-banner.*
+/banner-position.json
+.env
+.env.*
+*.log
+*.tmp

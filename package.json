@@ -1,0 +1,19 @@
+{
+  "name": "antigravity-codex-delegate",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Antigravity 本地 Codex 与 DSH（DeepSeek / Qwen）派活与控制台插件",
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "test": "node --test receipt.test.mjs model-settings.test.mjs task-sessions.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

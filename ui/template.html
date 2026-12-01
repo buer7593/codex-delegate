@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="fuling">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>派活控制台 · Codex &amp; DSH</title>
+  <style>/* __INLINE_CSS__ */</style>
+</head>
+<body>
+  <main class="desk-shell">
+    <section class="hero-banner" aria-labelledby="heroTitle">
+      <div class="hero-art-wrap" id="bannerWrap">
+        <img class="hero-art-img" id="bannerImg" src="__DEFAULT_BANNER_DATA_URL__" alt="顶部横幅" draggable="false" />
+        <div class="hero-art-overlay"></div>
+        <div class="banner-drag-hint" id="bannerDragHint" aria-hidden="true">按住拖动调整构图 · − / + 微调缩放</div>
+        <div class="hero-art-actions">
+          <button type="button" class="art-btn" id="btnUploadBanner">更换横幅</button>
+          <button type="button" class="art-btn" id="btnResetBannerPos" title="双击横幅也可恢复初始构图">居中重置</button>
+          <button type="button" class="art-btn art-zoom-btn" id="btnBannerZoomOut" aria-label="缩小横幅" title="缩小横幅" disabled>−</button>
+          <button type="button" class="art-btn art-zoom-btn" id="btnBannerZoomIn" aria-label="放大横幅" title="放大横幅">+</button>
+          <button type="button" class="art-btn" id="btnResetBanner" hidden>恢复默认</button>
+          <input type="file" id="bannerFileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+        </div>
+      </div>
+
+      <div class="hero-info">
+        <h1 class="hero-title" id="heroTitle">派活控制台</h1>
+      </div>
+    </section>
+
+    <div class="agent-tabs" role="tablist" aria-label="子代理">
+      <button type="button" class="agent-tab" id="codexTab" role="tab" aria-selected="true" aria-controls="codexPanel">
+        <span class="status-dot off" id="statusDot" aria-hidden="true"></span><span>Codex 派活</span>
+      </button>
+      <button type="button" class="agent-tab" id="dshTab" role="tab" aria-selected="false" aria-controls="dshPanel" tabindex="-1">
+        <span class="status-dot off" id="dshStatusDot" aria-hidden="true"></span><span>DeepSeek Harness</span>
+      </button>
+    </div>
+
+    <div class="agent-panel" id="codexPanel" role="tabpanel" aria-labelledby="codexTab" tabindex="0">
+      <section class="panel-card agent-controls">
+        <div class="hero-top-row">
+          <div class="hero-meta">
+            <span id="updatedLabel">读取本地额度中…</span>
+            <span class="meta-pill plan" id="planBadge" style="display:none;">PLUS</span>
+            <span class="meta-pill" id="sourceBadge">本地会话</span>
+          </div>
+
+          <button type="button" class="master-toggle" id="masterToggle" role="switch" aria-checked="true" title="控制 Antigravity 是否允许调用 Codex 派活">
+            <span class="master-toggle-label" id="masterToggleText">已开启</span>
+            <span class="switch-track on" id="masterSwitchTrack" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </button>
+        </div>
+
+        <div class="hero-actions">
+          <div class="btn-group">
+            <button type="button" class="btn btn-primary" id="btnRefreshLive">
+              <svg id="refreshIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              <span>刷新实时余额</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div class="notice-bar warn" id="codexMissingNotice" role="status">
+        未检测到本机 Codex CLI。如果仅使用 DSH，保持本页开关关闭即可，不影响 DSH 正常运行。
+      </div>
+      <div class="notice-bar" id="disabledNotice">
+        <span>Codex 派活开关已关闭：调用 delegate 时将直接拦截并提示停用，不消耗额度。</span>
+      </div>
+      <div class="notice-bar warn" id="warningNotice">
+        <span id="warningText"></span>
+      </div>
+
+      <section class="quota-grid">
+        <article class="quota-card hero-plum">
+          <div class="quota-head">
+            <span class="section-label"><span class="petal"></span>5 小时窗口余额</span>
+            <span class="health-badge" id="fiveHourBadge">--</span>
+          </div>
+          <div class="quota-value-row">
+            <div>
+              <span class="quota-big" id="fiveHourRemain">--%</span>
+              <span class="quota-unit">剩余</span>
+            </div>
+            <span class="quota-used-text" id="fiveHourUsed">已用 --%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="fiveHourBar" style="width:0%"></div>
+          </div>
+          <div class="quota-foot">
+            <span id="fiveHourReset">重置倒计时：--</span>
+            <span id="fiveHourResetClock">--</span>
+          </div>
+        </article>
+
+        <article class="quota-card">
+          <div class="quota-head">
+            <span class="section-label"><span class="petal jade"></span>一周（7 天）余额</span>
+            <span class="health-badge" id="weeklyBadge">--</span>
+          </div>
+          <div class="quota-value-row">
+            <div>
+              <span class="quota-big" id="weeklyRemain">--%</span>
+              <span class="quota-unit">剩余</span>
+            </div>
+            <span class="quota-used-text" id="weeklyUsed">已用 --%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill jade" id="weeklyBar" style="width:0%"></div>
+          </div>
+          <div class="quota-foot">
+            <span id="weeklyReset">重置倒计时：--</span>
+            <span id="weeklyResetClock">--</span>
+          </div>
+        </article>
+      </section>
+
+      <section class="panel-card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="petal"></span>模型与推理设置</h2>
+          <span class="meta-pill" id="scopePill">MCP 安全派活通道</span>
+        </div>
+
+        <div class="field-grid">
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="providerSelect">提供方（Provider）</label>
+              <span class="field-hint" id="providerHint">ChatGPT / Magpie</span>
+            </div>
+            <select class="select-box" id="providerSelect">
+              <option value="openai">ChatGPT 账号</option>
+              <option value="magpie">Magpie</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="modelSelect">Codex 模型</label>
+              <span class="field-hint" id="modelCountHint">读取中…</span>
+            </div>
+            <select class="select-box" id="modelSelect"></select>
+          </div>
+
+          <div class="field full">
+            <div class="field-label-row">
+              <span class="field-label">推理强度（Reasoning Effort）</span>
+              <span class="field-hint" id="effortDefaultHint"></span>
+            </div>
+            <div class="effort-bar" id="effortBar"></div>
+            <div class="effort-desc" id="effortDesc">选择推理档位以平衡速度与深度。</div>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="timeoutSelect">无输出静默超时</label>
+              <span class="field-hint">有输出自动重置，静默超限强杀</span>
+            </div>
+            <select class="select-box" id="timeoutSelect">
+              <option value="120">120 秒</option>
+              <option value="180">180 秒</option>
+              <option value="240">240 秒</option>
+              <option value="300">300 秒（推荐默认）</option>
+              <option value="600">600 秒</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <div class="field-label-row">
+              <label class="field-label" for="maxTotalTimeoutSelect">总时长兜底</label>
+              <span class="field-hint">防止死循环无限输出</span>
+            </div>
+            <select class="select-box" id="maxTotalTimeoutSelect">
+              <option value="600">600 秒</option>
+              <option value="900">900 秒</option>
+              <option value="1200">1200 秒</option>
+              <option value="1800">1800 秒（推荐默认）</option>
+              <option value="3600">3600 秒</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sync-strip">
+          <div class="sync-info">
+            <div class="sync-title">
+              <span id="fastSpeedLabel">⚡ 极速推理模式（1.5×–2× 速度）</span>
+              <span class="meta-pill" id="fastSpeedBadge">标准速度</span>
+            </div>
+            <div class="sync-sub" id="fastSpeedDesc">正在读取模型速度档位…</div>
+          </div>
+          <button type="button" class="master-toggle" id="fastSpeedToggle" role="switch" aria-checked="false" aria-labelledby="fastSpeedLabel" aria-describedby="fastSpeedDesc" disabled>
+            <span class="switch-track" id="fastSpeedTrack" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </button>
+        </div>
+
+        <div class="sync-strip">
+          <div class="sync-info">
+            <div class="sync-title">
+              <span>全局配置同步</span>
+              <span class="meta-pill" id="syncStatusBadge">检测中…</span>
+            </div>
+            <div class="sync-sub" id="globalConfigSummary">~/.codex/config.toml</div>
+          </div>
+          <button type="button" class="btn" id="btnSyncGlobal">同步到全局 config.toml</button>
+        </div>
+      </section>
+
+      <span id="codexHomeLabel">Codex 目录：~/.codex · 白名单 + 互斥锁 + 结构化回执</span>
+    </div>
+
+    <div class="agent-panel" id="dshPanel" role="tabpanel" aria-labelledby="dshTab" tabindex="0" hidden>
+      <section class="panel-card agent-controls">
+        <div class="hero-top-row">
+          <div class="hero-meta">
+            <span id="dshUpdatedLabel">本地账本快照</span>
+            <span class="meta-pill" id="dshSourceBadge">本地账本</span>
+          </div>
+          <button type="button" class="master-toggle" id="dshToggle" role="switch" aria-checked="false" aria-label="DSH 子代理" disabled>
+            <span class="master-toggle-label" id="dshToggleText">正在读取 DSH 设置…</span>
+            <span class="switch-track" id="dshSwitchTrack" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </button>
+        </div>
+        <div class="hero-actions">
+          <button type="button" class="btn btn-primary" id="btnRefreshDsh" disabled>
+            <svg id="dshRefreshIcon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <span>刷新实时余额</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="notice-bar warn" id="dshMissingNotice" role="status">
+        未检测到本机 DSH（DeepSeek Harness）CLI。如果仅使用 Codex，保持本页开关关闭即可，不影响 Codex 正常运行。
+      </div>
+      <div class="notice-bar" id="dshDisabledNotice">
+        <span>DSH 子代理已停用，调用 delegate_dsh 时将直接拦截。</span>
+      </div>
+      <div class="notice-bar warn" id="dshWarningNotice" role="status"></div>
+
+      <section class="quota-grid">
+        <article class="quota-card hero-plum dsh-metric">
+          <div class="quota-head">
+            <h2 class="section-label"><span class="petal"></span>DeepSeek 账户余额</h2>
+            <div class="dsh-balance-badges">
+              <span class="dsh-pricing-badge" id="dshPricingBadge" hidden></span>
+              <span class="health-badge" id="dshCurrency">—</span>
+            </div>
+          </div>
+          <span class="quota-big" id="dshBalance">—</span>
+          <div class="quota-foot dsh-balance-detail">
+            <span id="dshPricingDetail"></span>
+            <span id="dshBalanceBreakdown" hidden></span>
+            <span id="dshLedgerDate">账本日期未记录</span>
+          </div>
+        </article>
+
+        <article class="quota-card dsh-metric">
+          <h2 class="section-label"><span class="petal jade"></span>今日累计消耗</h2>
+          <span class="quota-big" id="dshTodayUsage">—</span>
+          <div class="quota-foot recent-models" id="dshRecentModels">暂无近期调用记录</div>
+        </article>
+      </section>
+
+      <section class="panel-card">
+        <div class="card-header">
+          <h2 class="card-title"><span class="petal"></span>DSH 渠道与模型配置</h2>
+        </div>
+        <div class="field-grid">
+          <div class="field">
+            <label class="field-label" for="dshProviderSelect">渠道（Provider）</label>
+            <select class="select-box" id="dshProviderSelect" disabled></select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="dshModelSelect">模型（Model）</label>
+            <select class="select-box" id="dshModelSelect" aria-describedby="dshDesktopHint" disabled></select>
+            <span class="field-hint dsh-desktop-hint" id="dshDesktopHint"></span>
+          </div>
+          <div class="field full" id="dshEffortField">
+            <div class="field-label-row">
+              <span class="field-label" id="dshEffortLabel">推理强度（Reasoning Effort）</span>
+              <span class="field-hint" id="dshEffortHint">官方默认：high</span>
+            </div>
+            <div class="effort-bar dsh-effort-bar" id="dshEffortBar" role="group" aria-labelledby="dshEffortLabel"></div>
+            <div class="effort-desc" id="dshEffortDesc">选择推理档位以平衡响应速度与思考深度。</div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="dshTimeoutSelect">无输出静默超时</label>
+            <select class="select-box" id="dshTimeoutSelect" disabled>
+              <option value="120">120 秒</option>
+              <option value="180">180 秒</option>
+              <option value="240">240 秒（推荐默认）</option>
+              <option value="300">300 秒</option>
+              <option value="600">600 秒</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label" for="dshMaxTotalTimeoutSelect">总时长兜底</label>
+            <select class="select-box" id="dshMaxTotalTimeoutSelect" disabled>
+              <option value="600">600 秒</option>
+              <option value="900">900 秒</option>
+              <option value="1200">1200 秒</option>
+              <option value="1800">1800 秒（推荐默认）</option>
+              <option value="3600">3600 秒</option>
+            </select>
+          </div>
+          <div class="field full">
+            <span class="field-label" id="dshModeLabel">权限模式</span>
+            <div class="effort-bar dsh-mode-bar" role="group" aria-labelledby="dshModeLabel">
+              <button type="button" class="effort-pill" data-dsh-mode="read-only" aria-pressed="false" disabled>只读分析 <span>read-only</span></button>
+              <button type="button" class="effort-pill" data-dsh-mode="workspace-write" aria-pressed="false" disabled>工作区写入 <span>workspace-write</span></button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="desk-footer">
+      <button type="button" class="btn btn-ghost" id="btnReloadLocal">重新扫描本地</button>
+      <div class="theme-pills" role="group" aria-label="界面主题">
+        <button type="button" class="theme-pill active" data-theme-choice="fuling" aria-pressed="true">风绫</button>
+        <button type="button" class="theme-pill" data-theme-choice="hanazuki" aria-pressed="false">花月</button>
+        <button type="button" class="theme-pill" data-theme-choice="ink" aria-pressed="false">墨月</button>
+      </div>
+    </footer>
+  </main>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script>/* __INLINE_JS__ */</script>
+</body>
+</html>
