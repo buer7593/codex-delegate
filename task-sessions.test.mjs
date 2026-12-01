@@ -81,7 +81,7 @@ async function fixture(t) {
       ANTIGRAVITY_CONVERSATION_ID: conversationId,
       PLUGIN_DATA: dataDir, CODEX_HOME: codexHome, CODEX_DELEGATE_ROOTS: JSON.stringify([root]),
       CODEX_DELEGATE_EXE: 'fake-routed-codex', CODEX_DELEGATE_NATIVE_EXE: process.execPath,
-      CODEX_DELEGATE_WINDOWS_SANDBOX: 'unelevated', FAKE_CODEX_PLAN: planFile, FAKE_CODEX_CALLS: callsFile,
+      FAKE_CODEX_PLAN: planFile, FAKE_CODEX_CALLS: callsFile,
     },
   });
   const client = new Client({ name: 'delegate-test', version: '1.0.0' });
@@ -127,6 +127,7 @@ test('default dispatch keeps the ephemeral invocation and receipt shape', async 
   const windowsSandbox = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
   assert.deepEqual(args, [
     '--ask-for-approval', 'never', 'exec', '--ephemeral', '--ignore-user-config', '-c', 'model_provider="openai"',
+    '-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000',
     ...windowsSandbox, '--sandbox', 'read-only', '--skip-git-repo-check', '--json', '--cd', f.workspace,
     '--output-schema', path.join(path.dirname(delegatePath), 'receipt.schema.json'),
     '--output-last-message', args.at(-2), '-',
@@ -170,7 +171,8 @@ test('blocked work resumes the exact thread years later with a case-normalized c
   const windowsSandbox = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
   assert.deepEqual(args, [
     '--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write', '--cd', realpathSync(workspace), 'resume',
-    '--ignore-user-config', '-c', 'model_provider="openai"', ...windowsSandbox,
+    '--ignore-user-config', '-c', 'model_provider="openai"',
+    '-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000', ...windowsSandbox,
     '--skip-git-repo-check', '--json', '--model', 'gpt-test', '-c', 'service_tier="priority"',
     '--output-schema', path.join(path.dirname(delegatePath), 'receipt.schema.json'),
     '--output-last-message', args.at(-3), threadId, '-',
@@ -326,7 +328,8 @@ test('routed resume keeps the routed worker, sandbox, isolation flags and select
   assert.equal(engine, 'fake-routed-codex');
   assert.deepEqual(args.slice(2, 8), ['exec', '--sandbox', 'read-only', '--cd', f.workspace, 'resume']);
   assert.deepEqual(args.filter((_, index) => args[index - 1] === '--disable'), ['apps', 'plugins', 'hooks']);
-  for (const option of ['model_provider="magpie"', 'mcp_servers.synthetic.enabled=false', 'model_reasoning_effort="high"']) {
+  for (const option of ['model_provider="magpie"', 'model_context_window=800000', 'model_auto_compact_token_limit=690000',
+    'mcp_servers.synthetic.enabled=false', 'model_reasoning_effort="high"']) {
     assert.ok(args.includes(option), option);
   }
   assert.ok(!args.includes('service_tier="priority"'));

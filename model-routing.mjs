@@ -31,8 +31,9 @@ export function mcpDisableArgs(workspace) {
 }
 
 export function routeConfigArgs(provider, workspace) {
-  if (provider === 'openai') return ['--ignore-user-config', '-c', 'model_provider="openai"'];
+  const contextArgs = ['-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000'];
+  if (provider === 'openai') return ['--ignore-user-config', '-c', 'model_provider="openai"', ...contextArgs];
   if (provider !== 'magpie') throw Error('不支持的派活提供方。');
-  return ['-c', 'model_provider="magpie"', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
+  return ['-c', 'model_provider="magpie"', ...contextArgs, '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
     ...mcpDisableArgs(workspace)];
 }

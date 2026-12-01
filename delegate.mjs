@@ -28,7 +28,8 @@ const dataDir = pluginData || pluginRoot;
 const locks = path.join(dataDir, '.locks');
 const receiptSchema = path.join(pluginRoot, 'receipt.schema.json');
 const dshScript = path.join(pluginRoot, 'scripts', 'run-dsh-agent.ps1');
-const windowsSandbox = process.env.CODEX_DELEGATE_WINDOWS_SANDBOX;
+const windowsSandbox = process.env.CODEX_DELEGATE_WINDOWS_SANDBOX
+  ?? (process.platform === 'win32' ? 'unelevated' : undefined);
 const maxSeconds = 7200;
 const codePattern = /^[a-zA-Z0-9_]+$/;
 
