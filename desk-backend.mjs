@@ -29,7 +29,7 @@ const DEFAULT_DSH_SETTINGS = Object.freeze({
   provider: 'deepseek-official',
   model: 'deepseek-flash',
   reasoningEffort: 'high',
-  mode: 'workspace-write',
+  mode: 'read-only',
   timeoutSec: 240,
   maxTotalTimeoutSec: 1800,
 });
@@ -513,8 +513,8 @@ function preferredCurrency(rows) {
 
 async function readDshAccountBalance({ token, issuer }) {
   const base = new URL(issuer);
-  if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash) return null;
-  const url = `${base.href.replace(/\/+$/, '')}/api/v0/users/get_user_summary`;
+  if (base.origin !== 'https://platform.deepseek.com' || base.username || base.password || base.search || base.hash) return null;
+  const url = new URL('/api/v0/users/get_user_summary', base.origin);
   const result = await fetchDshBalanceJson(url, { 'x-dsh-auth-token': token });
   const data = result?.code === 0 && result.data?.biz_code === 0 ? result.data.biz_data : null;
   const normal = data?.normal_wallets;

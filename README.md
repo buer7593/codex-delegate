@@ -32,7 +32,7 @@ npm run build:ui
 | `CODEX_DELEGATE_EXE` | Codex 或 Magpie 路由版 CLI 的实际可执行文件路径，留空时从 `PATH` 找 `codex`。 |
 | `CODEX_DELEGATE_NATIVE_EXE` | 使用 ChatGPT 账号时可选的原生 Codex 可执行文件路径。 |
 | `CODEX_HOME` | 可选的 Codex 配置与会话目录，使用本机实际路径。 |
-| `CODEX_DELEGATE_WINDOWS_SANDBOX` | Windows 下自定义的 Codex 沙盒配置，缺省时沿用 CLI 默认行为。 |
+| `CODEX_DELEGATE_WINDOWS_SANDBOX` | Windows 下自定义的 Codex 沙盒配置；未设置时在 Windows 默认使用 `unelevated`（避免桌面 `elevated` 沙盒在非交互 MCP 下拦截命令），设为空字符串则沿用 CLI 默认行为。 |
 | `DSH_HOME`、`DSH_CLI_PATH` | 可选的 DSH 数据目录与 CLI 路径。 |
 
 在 Antigravity 的「自定义 → 已安装」确认插件已启用。修改 MCP 配置或更新工具接口后，到「MCP Servers」重启 `codex-delegate_worker`。从侧栏打开「派活控制台」可以选择提供方、模型和推理强度。
