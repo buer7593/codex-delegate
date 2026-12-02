@@ -212,24 +212,45 @@ export function registerModelSettings(server, pluginRoot, dataDir, result, exe, 
     return [...entries.values()];
   }
 
-  async function readOpenaiCatalog({ forceRefresh = false } = {}) {
+  function startOpenaiRefresh() {
+    if (!openaiLookup) {
+      openaiLookup = fetchCodexCatalog(nativeExe, 'openai')
+        .then((rows) => { lastOpenai = rows; })
+        .catch(() => {
+          // app-server 暂不可用时，读取 models_cache.json 作为回退。
+        })
+        .finally(() => {
+          openaiFetchedAt = Date.now();
+          openaiLookup = undefined;
+        });
+    }
+    return openaiLookup;
+  }
+
+  async function readOpenaiCatalog({ forceRefresh = false, waitLive = false } = {}) {
     const cached = readNativeCatalog();
-    if (forceRefresh || !lastOpenai || Date.now() - openaiFetchedAt > 300000) {
-      try {
-        openaiLookup ||= fetchCodexCatalog(nativeExe, 'openai').finally(() => { openaiLookup = undefined; });
-        lastOpenai = await openaiLookup;
-      } catch {
-        // app-server 暂不可用时，读取 models_cache.json 作为回退。
-      } finally {
-        openaiFetchedAt = Date.now();
+    const stale = !lastOpenai || Date.now() - openaiFetchedAt > 300000;
+    if (forceRefresh || stale) {
+      const pending = startOpenaiRefresh();
+      // 本地 models_cache.json 已命中时立即返回并在后台刷新，避免冷启动或并发派单时长时间白屏阻塞。
+      if (forceRefresh || waitLive || !cached.length) {
+        await pending;
       }
     }
     return mergeOpenaiCatalog(cached, cachedLiveOpenaiCatalog());
   }
 
   async function availableEfforts(selection) {
-    const catalog = selection.provider === 'openai' ? await readOpenaiCatalog() : (await readMagpieCatalog()).entries;
-    return selectionEfforts(selection, catalog);
+    if (selection.provider === 'openai') {
+      const fastCatalog = await readOpenaiCatalog();
+      if (selection.model === auto || fastCatalog.some(entry => entry.id === selection.model && entry.available)) {
+        return selectionEfforts(selection, fastCatalog);
+      }
+      const liveCatalog = await readOpenaiCatalog({ waitLive: true });
+      return selectionEfforts(selection, liveCatalog);
+    }
+    const magpieCatalog = (await readMagpieCatalog()).entries;
+    return selectionEfforts(selection, magpieCatalog);
   }
 
   async function readState({ refreshQuota = false, refreshDshBalance = false, refreshMagpie = false } = {}) {
