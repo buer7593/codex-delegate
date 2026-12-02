@@ -14,13 +14,14 @@ function sessionError(code, message) {
 }
 
 // 调用方从读取到写回索引期间都持有工作区锁。
-export function prepareTaskSession({ dataDir, workspaceId, conversationId, sessionKey, sessionAction, provider, model, mode }) {
+export function prepareTaskSession({ dataDir, workspaceId, conversationId, sessionKey, sessionAction, provider, model, mode, allowModeUpgrade = false }) {
   const dir = path.join(dataDir, 'task-sessions');
   // 同一工作区内按对话和任务编号归组，避免同名任务串线。
   const scope = { workspaceId, conversationId: conversationId.toLowerCase(), sessionKey };
   const recordId = createHash('sha256').update(`${workspaceId}:${scope.conversationId}:${sessionKey}`).digest('hex');
   const file = path.join(dir, `${recordId}.json`);
   const binding = { provider, model, mode };
+  let modeUpgraded = false;
 
   let raw;
   try { raw = readFileSync(file, 'utf8'); }
@@ -55,13 +56,22 @@ export function prepareTaskSession({ dataDir, workspaceId, conversationId, sessi
     if (sessionAction === 'start') {
       throw sessionError('session_already_exists', '当前工作区和对话已登记此 sessionKey。请使用 resume 或换一个 sessionKey。');
     }
-    if (Object.entries(binding).some(([field, value]) => record[field] !== value)) {
+    if (record.provider !== provider || record.model !== model) {
       throw sessionError('session_binding_mismatch', '续聊记录的提供方、所选模型或授权模式不匹配。请使用原绑定。');
+    }
+    if (record.mode !== mode) {
+      // 仅允许在显式授权 allowModeUpgrade 时从只读升级到写入，禁止静默提权或反向降级。
+      if (record.mode === 'read-only' && mode === 'workspace-write' && allowModeUpgrade === true) {
+        modeUpgraded = true;
+      } else {
+        throw sessionError('session_binding_mismatch', '续聊记录的授权模式不匹配。请使用原绑定；若需由只读升级为写入，请显式传入 allowModeUpgrade: true。');
+      }
     }
   }
 
   return {
     threadId: record?.threadId,
+    modeUpgraded,
     save(threadId) {
       writeRecord(file, { ...scope, ...binding, threadId, state: 'active', lastCompletedAt: Date.now() });
     },

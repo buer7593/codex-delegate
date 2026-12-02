@@ -388,13 +388,18 @@ function renderFastSpeed() {
   }
 }
 
-const agentTabs = [$('codexTab'), $('dshTab')];
+const agentTabs = [$('codexTab'), $('dshTab'), $('monitorTab')];
 const dshModeButtons = document.querySelectorAll('[data-dsh-mode]');
 const dshEffortBar = $('dshEffortBar');
 const dshControls = [
   $('dshToggle'), $('dshProviderSelect'), $('dshModelSelect'),
   $('dshTimeoutSelect'), $('dshMaxTotalTimeoutSelect'), $('btnRefreshDsh'), ...dshModeButtons,
 ];
+let monitorSnapshot = { activeCount: 0, runs: [] };
+let selectedRunId = null;
+let monitorPollTimer = null;
+let diffExpanded = false;
+let cancellingRunId = null;
 
 function selectAgentTab(selectedTab) {
   for (const tab of agentTabs) {
@@ -676,6 +681,261 @@ function render(nextState, keepDshUsage = false) {
 
   $('codexHomeLabel').textContent = `Codex 目录：${codexHome || '~/.codex'} · MCP 白名单 + 互斥锁 + 结构化回执`;
   renderDsh();
+  updateMonitorTabBadge(state.activeRunCount ?? monitorSnapshot.activeCount ?? 0);
+  if ((state.activeRunCount ?? 0) > 0) {
+    startMonitorPolling();
+    void fetchMonitorRuns();
+  }
+}
+
+const MONITOR_STATUS_LABELS = {
+  running: '运行中',
+  cancelling: '中止中…',
+  reported_done: '已完成',
+  blocked: '已阻塞',
+  failed: '失败',
+  timed_out: '已超时',
+  cancelled: '已中止',
+  rejected: '已拒绝',
+};
+
+function formatElapsed(ms) {
+  const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return `${min}m ${String(rem).padStart(2, '0')}s`;
+}
+
+function updateMonitorTabBadge(activeCount) {
+  const badge = $('monitorCountBadge');
+  const dot = $('monitorStatusDot');
+  const active = Number(activeCount) > 0;
+  badge.hidden = !active;
+  badge.textContent = String(activeCount || 0);
+  dot.classList.toggle('off', !active);
+  dot.classList.toggle('pulse', active);
+}
+
+function renderDiffLines(diffText) {
+  const box = $('monitorDiffBox');
+  if (!diffText) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = !diffExpanded;
+  if (!diffExpanded) return;
+  const lines = diffText.split(/\r?\n/);
+  const fragment = document.createDocumentFragment();
+  for (const line of lines) {
+    const span = document.createElement('span');
+    let cls = 'diff-line';
+    if (line.startsWith('+') && !line.startsWith('+++')) cls += ' add';
+    else if (line.startsWith('-') && !line.startsWith('---')) cls += ' del';
+    else if (line.startsWith('@@')) cls += ' hunk';
+    span.className = cls;
+    span.textContent = line;
+    fragment.appendChild(span);
+  }
+  box.replaceChildren(fragment);
+}
+
+function renderMonitor(snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.runs)) return;
+  monitorSnapshot = snapshot;
+  const { activeCount, runs } = snapshot;
+  updateMonitorTabBadge(activeCount);
+  if (activeCount > 0) startMonitorPolling();
+  else stopMonitorPolling();
+
+  const current = runs.find((item) => item.runId === selectedRunId) || runs[0] || null;
+  selectedRunId = current ? current.runId : null;
+
+  const execBadge = $('monitorExecBadge');
+  const statusBadge = $('monitorStatusBadge');
+  const modelBadge = $('monitorModelBadge');
+  const effortBadge = $('monitorEffortBadge');
+  const fastBadge = $('monitorFastBadge');
+  const progressBar = $('monitorProgressBar');
+  const cancelBtn = $('btnCancelRun');
+
+  if (!current) {
+    execBadge.textContent = '空闲';
+    execBadge.className = 'meta-pill monitor-exec-badge';
+    statusBadge.textContent = '暂无派单';
+    modelBadge.hidden = effortBadge.hidden = fastBadge.hidden = true;
+    $('monitorElapsed').textContent = '--';
+    cancelBtn.hidden = true;
+    $('monitorTaskPreview').textContent = '当前暂无派单记录。通过 /codex-delegate 或「给 Codex 派活」发起任务后，这里会实时展示进度、命令流与 Diff。';
+    progressBar.style.width = '0%';
+    progressBar.className = 'progress-fill monitor-progress-fill';
+    $('monitorProgressText').textContent = '0%';
+    $('monitorWorkspace').textContent = '—';
+    $('monitorSyncHint').textContent = '空闲零轮询';
+    $('monitorTokenGrid').hidden = true;
+    $('monitorCmdCount').textContent = '0 条';
+    $('monitorCommandList').innerHTML = '<div class="monitor-empty">暂无命令执行记录</div>';
+    $('monitorFileCount').textContent = '0 个文件';
+    $('btnToggleDiff').hidden = true;
+    $('monitorFileList').innerHTML = '<div class="monitor-empty">暂无文件变更记录</div>';
+    renderDiffLines('');
+    $('monitorSummarySection').hidden = true;
+    $('monitorHistoryList').innerHTML = '<div class="monitor-empty">暂无历史派单</div>';
+    return;
+  }
+
+  const isRunning = current.status === 'running' || current.status === 'cancelling';
+  const execType = current.executor === 'dsh' ? 'dsh' : 'codex';
+  execBadge.textContent = execType === 'dsh' ? 'DSH' : 'Codex';
+  execBadge.className = `meta-pill monitor-exec-badge ${execType}`;
+  statusBadge.textContent = MONITOR_STATUS_LABELS[current.status] || current.status;
+  modelBadge.hidden = !current.model;
+  modelBadge.textContent = current.provider ? `${current.provider}/${current.model}` : current.model;
+  effortBadge.hidden = !current.reasoningEffort;
+  effortBadge.textContent = current.reasoningEffort;
+  fastBadge.hidden = !current.fastMode;
+  $('monitorElapsed').textContent = formatElapsed(current.elapsedMs);
+
+  cancelBtn.hidden = !isRunning;
+  cancelBtn.disabled = current.status === 'cancelling' || cancellingRunId === current.runId;
+  cancelBtn.textContent = current.status === 'cancelling' ? '中止中…' : '中止本单';
+
+  $('monitorTaskPreview').textContent = current.taskPreview || '（未提供任务摘要）';
+  const pct = Math.max(0, Math.min(100, Number(current.progress) || 0));
+  progressBar.style.width = `${pct}%`;
+  const failed = ['failed', 'timed_out', 'cancelled', 'rejected'].includes(current.status);
+  progressBar.className = `progress-fill monitor-progress-fill ${execType}${isRunning ? ' running' : ''}${failed ? ' failed' : ''}`;
+  $('monitorProgressText').textContent = `${pct}%`;
+  $('monitorWorkspace').textContent = current.workspace || '—';
+  $('monitorSyncHint').textContent = activeCount > 0 ? '实时同步中（1s）' : '已停止轮询';
+
+  const tokenGrid = $('monitorTokenGrid');
+  if (current.usage) {
+    tokenGrid.hidden = false;
+    $('monitorInputTokens').textContent = Number(current.usage.inputTokens || 0).toLocaleString('zh-CN');
+    $('monitorCachedTokens').textContent =
+      `${Number(current.usage.cachedInputTokens || 0).toLocaleString('zh-CN')} (${current.usage.cacheHitPercent ?? 0}%)`;
+    $('monitorOutputTokens').textContent = Number(current.usage.outputTokens || 0).toLocaleString('zh-CN');
+  } else {
+    tokenGrid.hidden = true;
+  }
+
+  const cmds = current.commands || [];
+  $('monitorCmdCount').textContent = `${cmds.length} 条`;
+  const cmdList = $('monitorCommandList');
+  if (!cmds.length) {
+    cmdList.innerHTML = '<div class="monitor-empty">暂无命令执行记录</div>';
+  } else {
+    cmdList.replaceChildren(...cmds.map((cmd) => {
+      const row = document.createElement('div');
+      row.className = 'monitor-cmd-item';
+      const code = document.createElement('span');
+      code.className = 'monitor-cmd-text';
+      code.textContent = cmd.command || '（命令执行）';
+      const pill = document.createElement('span');
+      pill.className = 'meta-pill';
+      pill.textContent = cmd.status === 'in_progress'
+        ? '运行中'
+        : (cmd.exitCode != null ? `exit ${cmd.exitCode}` : (cmd.status || '完成'));
+      row.append(code, pill);
+      return row;
+    }));
+  }
+
+  const files = current.fileChanges || [];
+  $('monitorFileCount').textContent = `${files.length} 个文件`;
+  const fileList = $('monitorFileList');
+  if (!files.length) {
+    fileList.innerHTML = '<div class="monitor-empty">暂无文件变更记录</div>';
+  } else {
+    fileList.replaceChildren(...files.map((fc) => {
+      const row = document.createElement('div');
+      row.className = 'monitor-file-item';
+      const pathSpan = document.createElement('span');
+      pathSpan.className = 'monitor-file-path';
+      pathSpan.textContent = fc.file;
+      const kindSpan = document.createElement('span');
+      kindSpan.className = 'meta-pill';
+      kindSpan.textContent = fc.kind || 'update';
+      row.append(pathSpan, kindSpan);
+      return row;
+    }));
+  }
+
+  const diffBtn = $('btnToggleDiff');
+  const hasDiff = Boolean(current.diff);
+  diffBtn.hidden = !hasDiff;
+  diffBtn.textContent = diffExpanded ? '收起 Diff' : '展开 Diff';
+  renderDiffLines(current.diff);
+
+  const summarySec = $('monitorSummarySection');
+  if (current.summary) {
+    summarySec.hidden = false;
+    $('monitorSummaryText').textContent = current.summary;
+    const exitBadge = $('monitorExitBadge');
+    exitBadge.hidden = current.exitCode == null;
+    if (current.exitCode != null) exitBadge.textContent = `exit ${current.exitCode}`;
+  } else {
+    summarySec.hidden = true;
+  }
+
+  const histList = $('monitorHistoryList');
+  histList.replaceChildren(...runs.map((item) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `monitor-history-item${item.runId === current.runId ? ' active' : ''}`;
+    const title = document.createElement('span');
+    title.className = 'monitor-history-title';
+    const label = item.executor === 'dsh' ? 'DSH' : 'Codex';
+    title.textContent = `[${label}] ${item.taskPreview || item.workspace}`;
+    const status = document.createElement('span');
+    status.className = 'meta-pill';
+    status.textContent = `${MONITOR_STATUS_LABELS[item.status] || item.status} · ${formatElapsed(item.elapsedMs)}`;
+    btn.append(title, status);
+    btn.addEventListener('click', () => {
+      selectedRunId = item.runId;
+      diffExpanded = false;
+      renderMonitor(monitorSnapshot);
+    });
+    return btn;
+  }));
+}
+
+function startMonitorPolling() {
+  if (monitorPollTimer) return;
+  monitorPollTimer = setInterval(() => {
+    void fetchMonitorRuns();
+  }, 1000);
+}
+
+function stopMonitorPolling() {
+  if (!monitorPollTimer) return;
+  clearInterval(monitorPollTimer);
+  monitorPollTimer = null;
+}
+
+async function fetchMonitorRuns() {
+  try {
+    const snapshot = await callTool('desk_get_runs', {});
+    if (snapshot) renderMonitor(snapshot);
+  } catch {
+    // 轮询失败时保持当前画面，待下次刷新恢复。
+  }
+}
+
+async function cancelActiveRun(runId) {
+  if (!runId || cancellingRunId) return;
+  cancellingRunId = runId;
+  try {
+    const res = await callTool('desk_cancel_run', { runId });
+    if (res) renderMonitor(res);
+    showToast('已发送中止指令');
+  } catch (err) {
+    showToast(`中止失败：${err.message}`);
+  } finally {
+    cancellingRunId = null;
+  }
 }
 
 async function callTool(name, args = {}) {
@@ -815,18 +1075,35 @@ agentTabs.forEach((tab, index) => {
   tab.addEventListener('click', () => {
     userPickedAgentTab = true;
     selectAgentTab(tab);
+    if (tab === $('monitorTab')) void fetchMonitorRuns();
   });
   tab.addEventListener('keydown', (event) => {
     let target;
+    const len = agentTabs.length;
     if (event.key === 'Home') target = agentTabs[0];
     else if (event.key === 'End') target = agentTabs.at(-1);
-    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') target = agentTabs[1 - index];
+    else if (event.key === 'ArrowLeft') target = agentTabs[(index - 1 + len) % len];
+    else if (event.key === 'ArrowRight') target = agentTabs[(index + 1) % len];
     else return;
     event.preventDefault();
     userPickedAgentTab = true;
     selectAgentTab(target);
     target.focus();
+    if (target === $('monitorTab')) void fetchMonitorRuns();
   });
+});
+
+$('btnCancelRun').addEventListener('click', () => {
+  if (selectedRunId) void cancelActiveRun(selectedRunId);
+});
+
+$('btnToggleDiff').addEventListener('click', () => {
+  diffExpanded = !diffExpanded;
+  renderMonitor(monitorSnapshot);
+});
+
+$('btnRefreshRuns').addEventListener('click', () => {
+  void fetchMonitorRuns();
 });
 
 $('masterToggle').addEventListener('click', () => {
@@ -986,6 +1263,7 @@ async function init() {
       const fresh = await callTool('desk_get_state', { refreshQuota: false });
       if (fresh) render(fresh, true);
     }
+    void fetchMonitorRuns();
   } catch (err) {
     $('updatedLabel').textContent = `连接等待中：${err.message}`;
   }

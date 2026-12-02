@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -12,6 +12,8 @@ import { interpretReceipt } from './receipt.mjs';
 import { codexModelArgs, reasoningEfforts, registerModelSettings } from './model-settings.mjs';
 import { routeConfigArgs } from './model-routing.mjs';
 import { isThreadId, prepareTaskSession, sessionKeyPattern, uuidPattern } from './task-sessions.mjs';
+import { captureWorkspaceDiff, createRunMonitor } from './run-monitor.mjs';
+import { applyIsolatedCopy, collectIsolatedResult, createIsolatedCopy, discardIsolatedCopy, listIsolatedCopies, readIsolatedMeta } from './git-isolation.mjs';
 
 const version = '2.0.0';
 const exe = process.env.CODEX_DELEGATE_EXE || 'codex';
@@ -59,12 +61,37 @@ function resolveWorkspace(input) {
   return workspace;
 }
 
-function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSeconds, signal, finalFile, selection, appliedReasoningEffort, sessionAction, resumeThreadId }) {
+// 对同一项目工作区加互斥文件锁，避免多路写入派活或回写操作并发冲突。
+async function withWorkspaceLock(workspace, handler) {
+  mkdirSync(locks, { recursive: true });
+  const identity = process.platform === 'win32' ? workspace.toLowerCase() : workspace;
+  const workspaceId = createHash('sha256').update(identity).digest('hex');
+  const lock = path.join(locks, workspaceId + '.lock');
+  let descriptor;
+  try {
+    descriptor = openSync(lock, 'wx');
+  } catch (error) {
+    if (error.code === 'EEXIST') {
+      return { busy: true, workspace };
+    }
+    throw error;
+  }
+  try {
+    return { busy: false, value: await handler(workspaceId) };
+  } finally {
+    closeSync(descriptor);
+    try { unlinkSync(lock); } catch {}
+  }
+}
+
+function runCodex({ workspace, executionWorkspace, isolatedCopy, task, mode, silentTimeoutSeconds, totalTimeoutSeconds, signal, finalFile, selection, appliedReasoningEffort, sessionAction, resumeThreadId }) {
   const { provider: requestedProvider, model: requestedModel, fastMode } = selection;
+  const targetCwd = executionWorkspace || workspace;
+  const isolationMode = isolatedCopy ? 'git-copy' : 'direct';
   const env = { ...process.env };
   for (const key of ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN']) delete env[key];
   const configArgs = [
-    ...routeConfigArgs(requestedProvider, workspace),
+    ...routeConfigArgs(requestedProvider, targetCwd),
     // 对齐 Sol 模型目录的上下文上限和派活的自动压缩阈值。
     ...(requestedProvider === 'openai' && requestedModel === 'gpt-6.2-sol'
       ? ['-c', 'model_context_window=872000', '-c', 'model_auto_compact_token_limit=690000']
@@ -80,10 +107,10 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
   const outputArgs = ['--output-schema', receiptSchema, '--output-last-message', finalFile];
   // 沙盒模式和工作目录属于 exec，续聊时必须放在 resume 子命令之前。
   const args = resumeThreadId
-    ? [...execArgs, '--sandbox', mode, '--cd', workspace, 'resume', ...configArgs,
+    ? [...execArgs, '--sandbox', mode, '--cd', targetCwd, 'resume', ...configArgs,
       '--skip-git-repo-check', '--json', ...modelArgs, ...outputArgs, resumeThreadId, '-']
     : [...execArgs, ...(sessionAction ? [] : ['--ephemeral']), ...configArgs,
-      '--sandbox', mode, '--skip-git-repo-check', '--json', ...modelArgs, '--cd', workspace, ...outputArgs, '-'];
+      '--sandbox', mode, '--skip-git-repo-check', '--json', ...modelArgs, '--cd', targetCwd, ...outputArgs, '-'];
   const instructions = [
     '你是 Codex 执行者。按当前项目规则和已授权范围完成下方任务。',
     '保护用户已有改动。使用项目的相关验证入口。回报改动文件、已执行的测试及结果、未完成事项。',
@@ -93,13 +120,14 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
   ].join('\n');
   return new Promise(resolve => {
     const engine = requestedProvider === 'openai' ? nativeExe : exe;
-    const worker = spawn(engine, args, { cwd: workspace, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env });
+    const worker = spawn(engine, args, { cwd: targetCwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env });
     let cancellation = null;
     let spawnError = null;
     let threadId = null;
     let observedThreadId = resumeThreadId?.toLowerCase();
     let threadMismatch = false;
     let turn = null;
+    let turnUsage = null;
     let failureCode = null;
     const changes = new Map();
     const commands = [];
@@ -111,6 +139,18 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
       killProcessTree(worker);
     };
     const cancel = () => stop('cancelled');
+    const runId = runMonitor.startRun({
+      executor: 'codex',
+      workspace,
+      mode,
+      isolation: isolationMode,
+      provider: requestedProvider,
+      model: requestedModel,
+      reasoningEffort: appliedReasoningEffort || selection.effort,
+      fastMode: Boolean(requestedProvider === 'openai' && fastMode),
+      taskPreview: task.slice(0, 140),
+      cancel,
+    });
 
     let silentTimer;
     const armSilentTimer = () => {
@@ -134,6 +174,13 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
         observedThreadId ??= id;
       }
       if (event.type === 'turn.completed' || event.type === 'turn.failed') turn = event.type;
+      if (event.type === 'turn.completed' && event.usage && typeof event.usage === 'object' && (
+        typeof event.usage.input_tokens === 'number'
+        || typeof event.usage.cached_input_tokens === 'number'
+        || typeof event.usage.output_tokens === 'number'
+      )) {
+        turnUsage = runMonitor.recordUsage(runId, event.usage);
+      }
       if (event.type === 'error' || event.type === 'turn.failed') {
         const message = event.message || event.error?.message || '';
         if (typeof message === 'string' && message.includes('model_not_in_accessible_catalog')) {
@@ -143,13 +190,29 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
           if (code && !failureCode) failureCode = code;
         }
       }
+      if (event.type === 'item.started' && event.item?.type === 'command_execution') {
+        runMonitor.recordCommand(runId, {
+          id: event.item.id,
+          command: event.item.command || '',
+          status: 'in_progress',
+          exitCode: null,
+        });
+        return;
+      }
       if (event.type !== 'item.completed') return;
       const item = event.item;
       if (item?.type === 'file_change') {
         for (const change of item.changes || []) if (change.path) changes.set(change.path, change.kind);
+        runMonitor.recordFileChanges(runId, item.changes || []);
       }
       if (item?.type === 'command_execution') {
         commands.push({ status: item.status ?? null, exitCode: item.exit_code ?? null });
+        runMonitor.recordCommand(runId, {
+          id: item.id,
+          command: item.command || '',
+          status: item.status ?? null,
+          exitCode: item.exit_code ?? null,
+        });
       }
     });
 
@@ -157,7 +220,7 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
     if (signal?.aborted) cancel();
     worker.on('error', e => { spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed'; });
     worker.stdin.on('error', () => {});
-    worker.on('close', (exitCode, termSignal) => {
+    worker.on('close', async (exitCode, termSignal) => {
       clearTimeout(totalTimer);
       if (silentTimer) clearTimeout(silentTimer);
       signal?.removeEventListener('abort', cancel);
@@ -172,6 +235,27 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
       const interpreted = interpretReceipt({ raw, readError, spawnError, cancellation, exitCode, turn });
       const { status, summary } = interpreted;
       spawnError = interpreted.spawnError;
+      let diff = '';
+      let isolationSummary;
+      if (isolatedCopy) {
+        try {
+          const collected = await collectIsolatedResult({ dataDir, runId: isolatedCopy.runId, copyInfo: isolatedCopy });
+          diff = collected.diff;
+          isolationSummary = collected.isolation;
+        } catch {
+          isolationSummary = {
+            mode: 'git-copy',
+            runId: isolatedCopy.runId,
+            copyPath: isolatedCopy.copyWorkspace,
+            hasChanges: true,
+            changedFiles: [],
+            cleanedUp: false,
+          };
+        }
+      } else if (mode === 'workspace-write' && changes.size > 0) {
+        diff = await captureWorkspaceDiff(workspace);
+      }
+      runMonitor.finishRun(runId, { status, exitCode, summary, usage: turnUsage, diff });
       const mismatch = threadMismatch ? {
         status: 'rejected',
         failureCode: 'session_thread_mismatch',
@@ -181,6 +265,8 @@ function runCodex({ workspace, task, mode, silentTimeoutSeconds, totalTimeoutSec
         status, exitCode, termSignal, spawnError, threadId, workspace, mode,
         requestedModel, requestedProvider, fastMode: Boolean(requestedProvider === 'openai' && fastMode),
         reasoningEffortMode: selection.effort, appliedReasoningEffort, failureCode, summary,
+        ...(turnUsage ? { usage: turnUsage } : {}),
+        ...(isolationSummary ? { isolation: isolationSummary } : {}),
         fileChangeEvents: Array.from(changes, ([file, kind]) => ({ file, kind })).slice(0, 120),
         commands: commands.slice(-40),
         ...mismatch,
@@ -222,12 +308,23 @@ function runDsh({ workspace, task, mode, provider, model, reasoningEffort, timeo
       killProcessTree(worker);
     };
     const cancel = () => stop('cancelled');
+    const runId = runMonitor.startRun({
+      executor: 'dsh',
+      workspace,
+      mode,
+      provider: provider || 'dsh',
+      model: model || 'default',
+      reasoningEffort: reasoningEffort || '',
+      fastMode: false,
+      taskPreview: task.slice(0, 140),
+      cancel,
+    });
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
     worker.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); if (stdout.length > 32000) stdout = stdout.slice(-32000); });
     worker.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); if (stderr.length > 8000) stderr = stderr.slice(-8000); });
     worker.on('error', e => { spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed'; });
-    worker.on('close', (exitCode, termSignal) => {
+    worker.on('close', async (exitCode, termSignal) => {
       signal?.removeEventListener('abort', cancel);
       let output = '';
       try {
@@ -236,6 +333,8 @@ function runDsh({ workspace, task, mode, provider, model, reasoningEffort, timeo
       const summary = (output || stdout.trim() || stderr.trim()).slice(0, 16000);
       const status = cancellation
         || (exitCode === 0 ? 'reported_done' : exitCode === 124 ? 'timed_out' : exitCode === 42 ? 'rejected' : 'failed');
+      const diff = mode === 'workspace-write' ? await captureWorkspaceDiff(workspace) : '';
+      runMonitor.finishRun(runId, { status, exitCode, summary, usage: null, diff });
       resolve({ status, exitCode, termSignal, spawnError, workspace, mode, provider, model, summary });
     });
   });
@@ -245,7 +344,8 @@ const server = new McpServer({ name: 'codex-delegate', version }, {
   instructions: 'Antigravity 规划与验收，通过本机 Codex 或 DSH（DeepSeek / Qwen）执行用户授权的项目任务。使用当前项目的绝对路径。',
 });
 
-const { readSelection, availableEfforts, readDshSettings } = registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe);
+const runMonitor = createRunMonitor(dataDir);
+const { readSelection, availableEfforts, readDshSettings } = registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe, runMonitor);
 
 async function checkReasoningEffort(selection, appliedReasoningEffort) {
   const supported = await availableEfforts(selection);
@@ -272,6 +372,8 @@ server.registerTool('delegate', {
     conversationId: z.string().regex(uuidPattern, 'conversationId 必须是 UUID。').optional().describe('当前 Antigravity Gemini 对话的 UUID，由调用方显式提供。与 sessionKey 成对使用。'),
     sessionKey: z.string().regex(sessionKeyPattern).optional().describe('当前对话内的任务 key，1–64 位 ASCII 字母、数字、下划线或连字符。'),
     sessionAction: z.enum(['start', 'resume', 'finish']).optional().describe('start 登记新任务，resume 续聊已登记任务，finish 结束续聊。提供 conversationId 和 sessionKey 时默认 start。'),
+    allowModeUpgrade: z.boolean().optional().describe('仅在 sessionAction 为 resume 且需将已登记的只读任务显式升级为 workspace-write 时传 true，防止静默提权。'),
+    isolation: z.enum(['direct', 'git-copy']).optional().describe('写入隔离模式：默认 direct 直接在工作区执行；git-copy 为高风险写入创建带未提交改动的 Git 独立副本，验收后再决定合回或丢弃。'),
   }).strict(),
 }, async (input, extra) => {
   const { conversationId, sessionKey } = input;
@@ -282,6 +384,30 @@ server.registerTool('delegate', {
     return result({ status: 'rejected', message: '续聊功能需要配置 PLUGIN_DATA 目录。' }, true);
   }
   const sessionAction = sessionKey ? input.sessionAction ?? 'start' : undefined;
+  if (input.allowModeUpgrade && sessionAction !== 'resume') {
+    return result({
+      status: 'rejected',
+      failureCode: 'invalid_mode_upgrade',
+      message: 'allowModeUpgrade 仅可用于 sessionAction: resume 的续聊升级。',
+    }, true);
+  }
+  const isolationMode = input.isolation ?? 'direct';
+  if (isolationMode === 'git-copy') {
+    if (sessionAction === 'finish') {
+      return result({
+        status: 'rejected',
+        failureCode: 'invalid_isolation_usage',
+        message: 'finish 仅更新续聊索引，不能与 isolation: git-copy 同时使用。',
+      }, true);
+    }
+    if (input.mode !== 'workspace-write') {
+      return result({
+        status: 'rejected',
+        failureCode: 'isolation_requires_write_mode',
+        message: '启用 git-copy 独立工作副本隔离时，mode 必须为 workspace-write。',
+      }, true);
+    }
+  }
   if (sessionAction !== 'finish' && !input.task) {
     return result({ status: 'rejected', message: '派活必须提供非空 task。' }, true);
   }
@@ -311,79 +437,96 @@ server.registerTool('delegate', {
     }
   }
 
-  mkdirSync(locks, { recursive: true });
-  const identity = process.platform === 'win32' ? workspace.toLowerCase() : workspace;
-  const key = createHash('sha256').update(identity).digest('hex');
-  const lock = path.join(locks, key + '.lock');
-  let descriptor;
-  try { descriptor = openSync(lock, 'wx'); }
-  catch (error) {
-    if (error.code === 'EEXIST') return result({ status: 'busy', message: '这个工作目录已有一项 Codex 派活在处理。', workspace }, true);
-    throw error;
-  }
-
-  let scratch;
-  try {
-    let session;
-    if (sessionAction) {
-      try {
-        session = prepareTaskSession({
-          dataDir, workspaceId: key, conversationId, sessionKey, sessionAction,
-          provider: selection?.provider, model: selection?.model, mode: input.mode,
-        });
-      } catch (error) {
-        return result({ status: 'rejected', failureCode: error.code, message: error.message, workspace }, true);
-      }
-      if (sessionAction === 'finish') {
-        return result({ status: 'finished', workspace, session: { key: sessionKey, action: 'finish', indexUpdated: session.indexUpdated } });
-      }
-      if (selection.effort !== 'default') {
-        const rejection = await checkReasoningEffort(selection, appliedReasoningEffort);
-        if (rejection) return rejection;
-      }
-    }
-    scratch = mkdtempSync(path.join(tmpdir(), 'antigravity-codex-'));
-    const totalTimeoutSeconds = input.timeoutSeconds ?? selection.maxTotalTimeoutSec ?? 1800;
-    const silentTimeoutSeconds = Math.min(selection.timeoutSec ?? 300, totalTimeoutSeconds);
-    const output = await runCodex({
-      ...input,
-      workspace,
-      selection,
-      appliedReasoningEffort,
-      silentTimeoutSeconds,
-      totalTimeoutSeconds,
-      signal: extra.signal,
-      finalFile: path.join(scratch, 'summary.txt'),
-      sessionAction,
-      resumeThreadId: session?.threadId,
-    });
-    if (session && !output.spawnError && ['reported_done', 'blocked'].includes(output.status)) {
-      const threadId = session.threadId ?? output.threadId;
-      output.session = { key: sessionKey, action: sessionAction, indexUpdated: false };
-      if (!isThreadId(threadId)) {
-        output.session.message = 'Codex 未返回合法的会话 UUID，无法登记续聊。请先核对执行结果。';
-      } else {
+  const lockRun = await withWorkspaceLock(workspace, async (workspaceId) => {
+    let scratch;
+    try {
+      let session;
+      if (sessionAction) {
         try {
-          session.save(threadId);
-          output.session.indexUpdated = true;
-        } catch {
-          output.session.message = '无法写入续聊索引。本次任务回执仍有效，请先核对执行结果再决定后续操作。';
+          session = prepareTaskSession({
+            dataDir, workspaceId, conversationId, sessionKey, sessionAction,
+            provider: selection?.provider, model: selection?.model, mode: input.mode,
+            allowModeUpgrade: Boolean(input.allowModeUpgrade),
+          });
+        } catch (error) {
+          return result({ status: 'rejected', failureCode: error.code, message: error.message, workspace }, true);
+        }
+        if (sessionAction === 'finish') {
+          return result({ status: 'finished', workspace, session: { key: sessionKey, action: 'finish', indexUpdated: session.indexUpdated } });
+        }
+        if (selection.effort !== 'default') {
+          const rejection = await checkReasoningEffort(selection, appliedReasoningEffort);
+          if (rejection) return rejection;
         }
       }
+
+      let isolatedCopy = null;
+      if (isolationMode === 'git-copy') {
+        try {
+          isolatedCopy = await createIsolatedCopy({ workspace, dataDir, runId: randomUUID() });
+        } catch (error) {
+          return result({
+            status: 'rejected',
+            failureCode: error.code || 'git_isolation_setup_failed',
+            message: error.message,
+            workspace,
+          }, true);
+        }
+      }
+
+      scratch = mkdtempSync(path.join(tmpdir(), 'antigravity-codex-'));
+      const totalTimeoutSeconds = input.timeoutSeconds ?? selection.maxTotalTimeoutSec ?? 1800;
+      const silentTimeoutSeconds = Math.min(selection.timeoutSec ?? 300, totalTimeoutSeconds);
+      const output = await runCodex({
+        ...input,
+        workspace,
+        executionWorkspace: isolatedCopy?.copyWorkspace || workspace,
+        isolatedCopy,
+        selection,
+        appliedReasoningEffort,
+        silentTimeoutSeconds,
+        totalTimeoutSeconds,
+        signal: extra.signal,
+        finalFile: path.join(scratch, 'summary.txt'),
+        sessionAction,
+        resumeThreadId: session?.threadId,
+      });
+      if (session && !output.spawnError && ['reported_done', 'blocked'].includes(output.status)) {
+        const threadId = session.threadId ?? output.threadId;
+        output.session = {
+          key: sessionKey,
+          action: sessionAction,
+          indexUpdated: false,
+          ...(session.modeUpgraded ? { modeUpgraded: true } : {}),
+        };
+        if (!isThreadId(threadId)) {
+          output.session.message = 'Codex 未返回合法的会话 UUID，无法登记续聊。请先核对执行结果。';
+        } else {
+          try {
+            session.save(threadId);
+            output.session.indexUpdated = true;
+          } catch {
+            output.session.message = '无法写入续聊索引。本次任务回执仍有效，请先核对执行结果再决定后续操作。';
+          }
+        }
+      }
+      // 续聊失败时保留索引，交由调用方先核对实际结果。
+      if (session?.threadId && output.status === 'failed' && !output.summary) {
+        output.message = 'Codex 未能续聊此任务。请核对本地会话是否仍可用，以及 CLI 退出状态。';
+      }
+      return result(output, output.status !== 'reported_done');
+    } finally {
+      if (scratch) {
+        try { rmSync(scratch, { recursive: true, force: true }); }
+        catch (error) { console.error('Codex temporary directory cleanup failed:', error.code); }
+      }
     }
-    // 续聊失败时保留索引，交由调用方先核对实际结果。
-    if (session?.threadId && output.status === 'failed' && !output.summary) {
-      output.message = 'Codex 未能续聊此任务。请核对本地会话是否仍可用，以及 CLI 退出状态。';
-    }
-    return result(output, output.status !== 'reported_done');
-  } finally {
-    if (scratch) {
-      try { rmSync(scratch, { recursive: true, force: true }); }
-      catch (error) { console.error('Codex temporary directory cleanup failed:', error.code); }
-    }
-    closeSync(descriptor);
-    unlinkSync(lock);
+  });
+
+  if (lockRun.busy) {
+    return result({ status: 'busy', message: '这个工作目录已有一项 Codex 派活在处理。', workspace }, true);
   }
+  return lockRun.value;
 });
 
 server.registerTool('delegate_dsh', {
@@ -437,6 +580,54 @@ server.registerTool('delegate_dsh', {
       catch {}
     }
   }
+});
+
+server.registerTool('manage_isolated_copy', {
+  title: '管理 Git 独立工作副本',
+  description: '列出、合回（apply）或丢弃（discard）通过 isolation: git-copy 生成的 Git 独立工作副本。',
+  inputSchema: z.object({
+    action: z.enum(['list', 'apply', 'discard']).describe('list 查看待处理副本，apply 将副本净改动写回原工作区并清理，discard 丢弃副本改动并清理。'),
+    runId: z.string().regex(uuidPattern, 'runId 必须是合法的 UUID。').optional().describe('apply 或 discard 时必须提供的副本 runId。'),
+  }).strict(),
+}, async (input) => {
+  if (input.action === 'list') {
+    return result({ status: 'ok', copies: listIsolatedCopies(dataDir) });
+  }
+  if (!input.runId) {
+    return result({
+      status: 'rejected',
+      failureCode: 'missing_run_id',
+      message: 'apply 或 discard 操作必须提供 runId。',
+    }, true);
+  }
+  if (input.action === 'discard') {
+    try {
+      return result(discardIsolatedCopy({ dataDir, runId: input.runId }));
+    } catch (error) {
+      return result({ status: 'rejected', failureCode: error.code || 'isolation_discard_failed', message: error.message }, true);
+    }
+  }
+
+  let meta;
+  let validatedWorkspace;
+  try {
+    meta = readIsolatedMeta(dataDir, input.runId);
+    validatedWorkspace = resolveWorkspace(meta.workspace);
+  } catch (error) {
+    return result({ status: 'rejected', failureCode: error.code || 'isolation_apply_failed', message: error.message }, true);
+  }
+
+  const locked = await withWorkspaceLock(validatedWorkspace, async () => {
+    try {
+      return result(await applyIsolatedCopy({ dataDir, runId: input.runId, targetWorkspace: validatedWorkspace }));
+    } catch (error) {
+      return result({ status: 'rejected', failureCode: error.code || 'isolation_apply_failed', message: error.message }, true);
+    }
+  });
+  if (locked.busy) {
+    return result({ status: 'busy', message: '目标工作区当前正有派活任务在运行，请稍后再合回副本。', workspace: validatedWorkspace }, true);
+  }
+  return locked.value;
 });
 
 await server.connect(new StdioServerTransport());

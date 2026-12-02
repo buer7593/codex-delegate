@@ -1204,4 +1204,324 @@ html, body {
   .quota-big {
     font-size: 32px;
   }
+  .monitor-token-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* 实时监控面板 */
+.monitor-count-badge {
+  padding: 1px 6px;
+  font-size: 10px;
+  background: var(--jade-100);
+  color: var(--jade-600);
+  border-color: transparent;
+}
+
+.status-dot.pulse {
+  background: var(--jade-500);
+  box-shadow: 0 0 0 0 rgba(90, 151, 136, 0.55);
+  animation: monitor-pulse 1.6s infinite;
+}
+
+@keyframes monitor-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(90, 151, 136, 0.55); }
+  70% { box-shadow: 0 0 0 6px rgba(90, 151, 136, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(90, 151, 136, 0); }
+}
+
+.monitor-sticky-card {
+  position: sticky;
+  top: 8px;
+  z-index: 10;
+  gap: 10px;
+  border-color: var(--border-strong);
+}
+
+.monitor-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.monitor-badges,
+.monitor-head-actions,
+.monitor-diff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.monitor-exec-badge.codex {
+  background: rgba(217, 130, 43, 0.14);
+  color: #B45A09;
+  border-color: transparent;
+}
+
+[data-theme="ink"] .monitor-exec-badge.codex {
+  background: rgba(242, 169, 80, 0.2);
+  color: #FFC67D;
+}
+
+.monitor-exec-badge.dsh {
+  background: rgba(45, 118, 210, 0.14);
+  color: #1F5CA8;
+  border-color: transparent;
+}
+
+[data-theme="ink"] .monitor-exec-badge.dsh {
+  background: rgba(96, 165, 250, 0.2);
+  color: #93C5FD;
+}
+
+.monitor-elapsed {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor-cancel-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-color: var(--rose-600);
+  color: var(--rose-600);
+  background: var(--rose-100);
+}
+
+.monitor-cancel-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.monitor-task-preview {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.monitor-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.monitor-progress-track {
+  flex: 1;
+  height: 10px;
+}
+
+.monitor-progress-fill.codex {
+  background: linear-gradient(90deg, #D97706, #F59E0B, #FBBF24);
+}
+
+.monitor-progress-fill.dsh {
+  background: linear-gradient(90deg, #2563EB, #3B82F6, #60A5FA);
+}
+
+.monitor-progress-fill.running {
+  background-size: 200% 100%;
+  animation: monitor-shimmer 1.8s linear infinite;
+}
+
+.monitor-progress-fill.failed {
+  background: linear-gradient(90deg, #D45666, var(--rose-600));
+}
+
+@keyframes monitor-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+.monitor-progress-pct {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: right;
+}
+
+.monitor-meta-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.monitor-token-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.monitor-token-card {
+  gap: 4px;
+  padding: 12px 14px;
+}
+
+.monitor-token-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.monitor-token-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.monitor-section {
+  gap: 10px;
+}
+
+.monitor-list,
+.monitor-file-list,
+.monitor-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.monitor-empty {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 2px;
+}
+
+.monitor-cmd-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.monitor-cmd-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.monitor-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-card-soft);
+  font-size: 12px;
+}
+
+.monitor-file-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.monitor-diff-box {
+  margin: 4px 0 0;
+  padding: 8px 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.diff-line {
+  display: block;
+  padding: 0 10px;
+}
+
+.diff-line.add {
+  background: rgba(46, 160, 67, 0.14);
+  color: #1A7F37;
+}
+
+.diff-line.del {
+  background: rgba(248, 81, 73, 0.14);
+  color: #CF222E;
+}
+
+.diff-line.hunk {
+  background: rgba(56, 139, 253, 0.1);
+  color: #0969DA;
+}
+
+[data-theme="ink"] .diff-line.add {
+  background: rgba(46, 160, 67, 0.2);
+  color: #7EE787;
+}
+
+[data-theme="ink"] .diff-line.del {
+  background: rgba(248, 81, 73, 0.2);
+  color: #FFA198;
+}
+
+[data-theme="ink"] .diff-line.hunk {
+  background: rgba(56, 139, 253, 0.16);
+  color: #79C0FF;
+}
+
+.monitor-summary-text {
+  font-size: 12.5px;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.monitor-history-item {
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-card-soft);
+  color: var(--text-primary);
+  padding: 8px 10px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: inherit;
+}
+
+.monitor-history-item.active {
+  border-color: var(--plum-500);
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+
+.monitor-history-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.monitor-toggle-btn {
+  padding: 3px 10px;
+  font-size: 11.5px;
 }
