@@ -146,6 +146,26 @@
   --quota-ring: rgba(178, 155, 210, 0.16);
 }
 
+/* 宿主为深色模式且 JS 尚未应用主题前，首帧直接使用深色画布避免白屏闪烁 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --bg-canvas: #1A1622;
+    --bg-card: #241E30;
+    --bg-card-soft: #2E263C;
+    --bg-input: #211B2B;
+    --border-subtle: #3C324C;
+    --border-strong: #56476C;
+    --text-primary: #F4EEF9;
+    --text-secondary: #C6B9D6;
+    --text-muted: #A597B5;
+    --banner-fade-rgb: 36, 30, 48;
+    --banner-control-bg: rgba(36, 30, 48, 0.9);
+    --switch-off: #56476C;
+    --progress-track: #362C44;
+  }
+}
+
 *, *::before, *::after {
   box-sizing: border-box;
 }

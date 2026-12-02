@@ -795,10 +795,41 @@ function formatTokensCompact(n) {
   return String(val);
 }
 
+const GENERIC_WORKSPACE_DIRS = new Set(['worktree', 'client', 'src', 'app', 'web', 'frontend', 'backend', 'server', 'repo', 'data', 'dist', 'build']);
+
 function workspaceFolderName(ws) {
   if (!ws) return '默认工作区';
   const parts = String(ws).replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.at(-1) || ws;
+  const last = parts.at(-1) || ws;
+  if (parts.length >= 2 && GENERIC_WORKSPACE_DIRS.has(last.toLowerCase())) {
+    return `${parts.at(-2)} / ${last}`;
+  }
+  return last;
+}
+
+// 统一规整任务短标题：去掉工作树路径引导、目标/需求前缀、反引号及 Windows 长路径。
+function formatMonitorTitle(rawTask, workspace) {
+  const firstLine = String(rawTask || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean) || '';
+  if (!firstLine) return workspaceFolderName(workspace);
+
+  let text = firstLine
+    .replace(/^#{1,6}\s+/, '')
+    .replace(/^[-*•]\s+/, '')
+    .replace(/^\d+[.)、]\s+/, '')
+    .replace(/^(?:目标|任务|需求|说明|内容|Goal|Task|Objective|Summary)\s*[:：]\s*/i, '')
+    .replace(/^请在(?:本地)?(?:工作树|目录|仓库|工作区)\s*[^\s（(]+(?:\s*[（(][^）)]*[）)])?\s*/i, '')
+    .replace(/^(?:在|于)\s*[A-Za-z]:\\[^\s，。,；;（(]+(?:\s*[（(][^）)]*[）)])?\s*(?:中|里|下)?\s*/i, '')
+    .replace(/[（(]\s*(?:分支|branch|HEAD|clean|dirty)[^）)]*[）)]/gi, '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[A-Za-z]:(?:\\|\/)[^\s"'`<>|]+(?:\\|\/)([^\s"'`<>|\\/:]+)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!text) return workspaceFolderName(workspace);
+  return text;
 }
 
 function createExecutorSvg(execType) {
@@ -995,7 +1026,9 @@ function renderHistoryTree(runs, activeRunId) {
       row1.className = 'monitor-hist-row1';
       const title = document.createElement('span');
       title.className = 'monitor-hist-title';
-      title.textContent = item.taskPreview || workspaceFolderName(item.workspace);
+      const cleanTitle = formatMonitorTitle(item.taskPreview || item.taskText, item.workspace);
+      title.textContent = cleanTitle;
+      btn.title = cleanTitle;
       const dot = document.createElement('span');
       const tone = getRunTone(item.status);
       dot.className = `monitor-hist-dot${tone === 'done' ? '' : ` ${tone}`}`;
@@ -1078,7 +1111,7 @@ function renderMonitor(snapshot) {
   const doneSuccess = tone === 'done';
   const execLabel = execType === 'dsh' ? 'DSH' : 'Codex';
 
-  $('monitorMobileTitle').textContent = current.taskPreview || workspaceFolderName(current.workspace);
+  $('monitorMobileTitle').textContent = formatMonitorTitle(current.taskPreview || current.taskText, current.workspace);
 
   // 派单侧信息与气泡
   const effortLabel = current.reasoningEffort ? `· ${current.reasoningEffort} ` : '';
@@ -1480,7 +1513,11 @@ function resetBannerComposition() {
   }
 }
 
-function setTheme(name = 'fuling') {
+function defaultAutoTheme() {
+  return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'ink' : 'fuling';
+}
+
+function setTheme(name = defaultAutoTheme()) {
   document.documentElement.dataset.theme = name;
   document.documentElement.style.colorScheme = name === 'ink' ? 'dark' : 'light';
   document.querySelectorAll('.theme-pill').forEach((btn) => {
