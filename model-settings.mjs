@@ -87,7 +87,7 @@ export function mergeOpenaiCatalog(cached = [], live = []) {
   return [...merged.values()];
 }
 
-export function registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe = exe) {
+export function registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe = exe, runMonitor = null) {
   ensureDataDir(dataDir);
   const nativePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json');
   const settingPath = path.join(dataDir, 'model-settings.json');
@@ -290,6 +290,7 @@ export function registerModelSettings(server, pluginRoot, dataDir, result, exe, 
       bannerDataUrl: desk.bannerDataUrl,
       bannerPosition: desk.bannerPosition,
       serverTime: desk.serverTime,
+      activeRunCount: runMonitor ? runMonitor.getRuns().activeCount : 0,
     };
   }
 
@@ -486,6 +487,31 @@ export function registerModelSettings(server, pluginRoot, dataDir, result, exe, 
       bannerDataUrl = saveBannerDataUrl(dataDir, dataUrl, position);
     }
     return uiResult({ bannerDataUrl, bannerPosition: readBannerPosition(dataDir) }, '横幅已更新。');
+  });
+
+  server.registerTool('desk_get_runs', {
+    title: '读取派单实时监控',
+    description: '获取正在运行和最近完成的派单进度、命令流、Diff 与单次 Token 用量（仅面板内部调用）。',
+    inputSchema: z.object({}).strict(),
+    annotations: { readOnlyHint: true },
+    _meta: { ui: { resourceUri: viewUri, visibility: ['app'] } },
+  }, async () => {
+    const snapshot = runMonitor ? runMonitor.getRuns() : { activeCount: 0, runs: [] };
+    return uiResult(snapshot, '已读取派单监控。');
+  });
+
+  server.registerTool('desk_cancel_run', {
+    title: '中止运行中的派单',
+    description: '立即中止指定 runId 的运行中派单并返回最新监控列表（仅面板内部调用）。',
+    inputSchema: z.object({
+      runId: z.string().min(1),
+    }).strict(),
+    annotations: { destructiveHint: true },
+    _meta: { ui: { resourceUri: viewUri, visibility: ['app'] } },
+  }, async ({ runId }) => {
+    const outcome = runMonitor ? runMonitor.cancelRun(runId) : { ok: false, message: '未启用监控模块。' };
+    const snapshot = runMonitor ? runMonitor.getRuns() : { activeCount: 0, runs: [] };
+    return uiResult({ ...outcome, ...snapshot }, outcome.ok ? '已发送中止请求。' : outcome.message, !outcome.ok);
   });
 
   let cachedHtml;

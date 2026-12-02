@@ -376,3 +376,45 @@ test('index write failures preserve the execution receipt and do not retry', asy
   assert.equal(f.calls().length, 1);
   assert.deepEqual(f.entries(), [entry]);
 });
+
+test('explicit allowModeUpgrade promotes read-only session to workspace-write without silent escalation', async t => {
+  const f = await fixture(t);
+  const start = await f.call({ ...session, mode: 'read-only' });
+  assert.equal(start.status, 'reported_done');
+  assert.equal(start.session.indexUpdated, true);
+  assert.equal(start.session.modeUpgraded, undefined);
+
+  // 未传 allowModeUpgrade 试图在 resume 中提权或非 resume 使用 allowModeUpgrade 均应被拒绝。
+  const silentEscalation = await f.call({ ...resume, mode: 'workspace-write' });
+  assert.equal(silentEscalation.status, 'rejected');
+  assert.equal(silentEscalation.failureCode, 'session_binding_mismatch');
+
+  const invalidUsage = await f.call({ ...session, mode: 'workspace-write', allowModeUpgrade: true });
+  assert.equal(invalidUsage.status, 'rejected');
+  assert.equal(invalidUsage.failureCode, 'invalid_mode_upgrade');
+  assert.equal(f.calls().length, 1);
+
+  // 升级本轮失败时保留原 read-only 绑定，不污染索引。
+  const failedUpgrade = await f.call({ ...resume, mode: 'workspace-write', allowModeUpgrade: true }, { exitCode: 1 });
+  assert.equal(failedUpgrade.status, 'failed');
+  const recordPath = path.join(f.indexDir, f.entries()[0]);
+  assert.equal(JSON.parse(readFileSync(recordPath, 'utf8')).mode, 'read-only');
+
+  // 显式授权 allowModeUpgrade: true 升级成功，后续 resume 直接以 workspace-write 继续。
+  const upgraded = await f.call({ ...resume, mode: 'workspace-write', allowModeUpgrade: true });
+  assert.equal(upgraded.status, 'reported_done');
+  assert.equal(upgraded.session.indexUpdated, true);
+  assert.equal(upgraded.session.modeUpgraded, true);
+  assert.deepEqual(f.calls().at(-1).args.slice(0, 6), ['--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write', '--cd']);
+  assert.equal(f.calls().at(-1).args.at(-2), threadId);
+  assert.equal(JSON.parse(readFileSync(recordPath, 'utf8')).mode, 'workspace-write');
+
+  const followUp = await f.call({ ...resume, mode: 'workspace-write' });
+  assert.equal(followUp.status, 'reported_done');
+  assert.equal(followUp.session.modeUpgraded, undefined);
+
+  // 禁止已升级为写入的任务反向静默降级回 read-only。
+  const downgrade = await f.call({ ...resume, mode: 'read-only', allowModeUpgrade: true });
+  assert.equal(downgrade.status, 'rejected');
+  assert.equal(downgrade.failureCode, 'session_binding_mismatch');
+});

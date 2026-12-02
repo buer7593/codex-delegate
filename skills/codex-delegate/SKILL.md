@@ -14,10 +14,12 @@ description: 在 Antigravity 中执行“交给 Codex”“一键派活”或 /c
 
 `sessionKey` 使用 1–64 位 ASCII 字母、数字、下划线或连字符。同一对话内的不同任务使用不同 key，不同对话可以使用同名 key。独立任务默认省略三个续聊参数，沿用 `--ephemeral`。独立派活、`start` 和 `resume` 都须提供非空 `task`。
 
-同一任务需要返工时，传入原工作区、原 `conversationId` 和原 `sessionKey`，显式使用 `sessionAction: resume`，并保持原提供方、所选模型和授权模式。找不到索引时先核对原参数。变更任一绑定需要新开任务。`start` 或 `resume` 回执中的 `session.indexUpdated: true` 表示本轮已写入索引。索引写入失败时先核对回执和实际改动，再决定如何继续。重复 `start` 会被拒绝。
+同一任务需要返工时，传入原工作区、原 `conversationId` 和原 `sessionKey`，显式使用 `sessionAction: resume`，并保持原提供方、所选模型和授权模式。找不到索引时先核对原参数。变更提供方或模型需要新开任务；**若同一任务由 `read-only` 调查拍板后需转为 `workspace-write` 实施，可显式传入 `allowModeUpgrade: true` 完成同单只读转写入**（禁止无声明的静默提权或反向降级）。`start` 或 `resume` 回执中的 `session.indexUpdated: true` 表示本轮已写入索引，升级时还会返回 `session.modeUpgraded: true`。索引写入失败时先核对回执和实际改动，再决定如何继续。重复 `start` 会被拒绝。
+
+对于高风险或涉及大范围重构的写入任务（须 `mode: workspace-write` 且工作区在 Git 仓库内），可传入 `isolation: 'git-copy'`：插件会先做 Git 与子模块健康检查，带着原工作区未提交修改拉出独立 Git 副本让 Codex 在副本内执行；回执会返回 `isolation.runId`、`copyPath` 和 `changedFiles`。验收无误后调用 `manage_isolated_copy`（`action: 'apply'`）合回原工作区并清理副本；不满意则调用 `action: 'discard'` 放弃；无改动时自动清理。默认写入仍使用 `isolation: 'direct'`。
 
 Codex 会将显式开启的会话保留在本地。续聊入口持续有效，直到用户明确结束任务。Codex 回执为 `done` 或 `blocked` 时仍可继续。用户明确要求结束某个续聊任务时，Gemini 用原 `workspace`、`conversationId` 和 `sessionKey` 调用 `delegate`，设置 `sessionAction: finish`，省略 `task`。`finish` 只更新本地索引并返回 `status: finished`，保留 Codex 原始历史。重复结束会成功返回，`session.indexUpdated` 为 `false`。结束后，同一 key 无法再 `resume` 或 `start`，新任务使用新 key。
 
-需要打开设置面板、查看 Codex 5h/7d 额度、DeepSeek 实时余额与峰谷价、切换提供方/模型/推理强度/极速模式/双保险超时或更换横幅时，调用 `open_model_settings`。
+需要打开设置面板、查看 Codex 5h/7d 额度、DeepSeek 实时余额与峰谷价、在「实时监控」页查看直播命令流 / 红绿 Diff / 单次 Token 与缓存命中率、一键中止运行中任务、切换提供方/模型/推理强度/极速模式/双保险超时或更换横幅时，调用 `open_model_settings`。
 
 工具按现有本机登录运行任务。工具回执是验收线索，最终验收由当前 Gemini 会话负责。
