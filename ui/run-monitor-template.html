@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="fuling">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Codex 实时监控</title>
+  <style>/* __INLINE_CSS__ */</style>
+</head>
+<body>
+  <main class="desk-shell standalone-monitor" aria-labelledby="monitorTitle">
+    <header class="run-toolbar">
+      <h1 id="monitorTitle">Codex 实时监控</h1>
+      <div class="run-toolbar-actions">
+        <label class="run-follow">
+          <input type="checkbox" id="monitorFollow" checked>
+          自动跟随
+        </label>
+        <button type="button" class="btn btn-ghost monitor-toggle-btn" id="btnRefreshRuns">刷新</button>
+      </div>
+    </header>
+    <div class="run-workspace">
+      <aside class="run-navigation" aria-labelledby="monitorHistoryTitle">
+        <details id="monitorNavigation" open>
+          <summary><h2 id="monitorHistoryTitle">任务记录</h2></summary>
+          <input type="search" id="monitorSearch" aria-label="搜索任务和工作区" placeholder="搜索任务和工作区" autocomplete="off">
+          <div class="monitor-history-list" id="monitorHistoryList">
+            <div class="monitor-empty">暂无派单记录</div>
+          </div>
+        </details>
+      </aside>
+      <div class="agent-panel run-detail">
+<!-- __RUN_MONITOR_PANEL__ -->
+      </div>
+    </div>
+  </main>
+  <div class="toast" id="toast" role="status"></div>
+  <script>/* __INLINE_JS__ */</script>
+</body>
+</html>

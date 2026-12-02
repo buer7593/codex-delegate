@@ -1,7 +1,7 @@
 {
   "name": "codex-delegate",
   "displayName": "Codex 一键派活",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "logo": "assets/logo.svg",
   "description": "Gemini 规划与验收，通过本机 Codex（ChatGPT / Magpie）和 DSH（DeepSeek / Qwen）执行授权项目任务；内置派活控制台，支持 5h/周额度、DeepSeek 余额与峰谷价、极速模式、双保险超时及自定义主题横幅。",
   "suggestedPrompts": [

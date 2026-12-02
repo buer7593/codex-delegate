@@ -8,6 +8,7 @@
 - **工作区边界**使用项目目录白名单、工作区互斥锁和 Codex 沙盒。默认只读，写入需要显式授权；高风险写入支持可选 `isolation: git-copy`（带着未提交改动开启 Git 独立工作副本，验收后通过 `manage_isolated_copy` 合回或丢弃）。
 - **同任务续聊**按工作区、Antigravity 对话 ID 和任务编号归组。同一对话可以管理多个任务，续聊入口持续有效直到显式结束，并支持通过 `allowModeUpgrade: true` 显式完成同单只读转写入。
 - **派活控制台与实时监控**展示 Codex 额度、DeepSeek 本地用量与余额，并提供「实时监控」标签页（执行进度、直播命令流、文件变更与折叠红绿 Diff、单次 Token 与缓存命中率、一键中止任务），支持主题、自定义横幅以及适用模型的极速模式。
+- **Codex 实时监控入口**可从左侧「插件」打开全页，也可从会话右侧「插件」打开分屏。独立页与控制台共享派单记录，顶部吸附状态和进度，支持从任一面板中止同一任务。
 - **DSH 子代理**可选用 DeepSeek 或 Qwen。运行 DSH 派活需要 Windows PowerShell 和本机已配置的 DSH CLI。
 
 ## 安装与配置
@@ -59,7 +60,7 @@ npm run build:ui
 npm test
 ```
 
-`delegate.mjs` 注册派活与隔离副本管理工具，`task-sessions.mjs` 管理本地续聊索引，`git-isolation.mjs` 提供 Git 独立副本创建/采集/合回/清理，`run-monitor.mjs` 记录实时监控状态，`model-settings.mjs` 和 `desk-backend.mjs` 提供控制台数据，`ui/` 保存控制台源码。构建生成 `ui/model-settings.html`。测试使用隔离的模拟 Codex 进程与临时 Git 仓库检查默认派活、会话隔离、只读转写入、独立副本和实时监控流程。
+`delegate.mjs` 注册派活与隔离副本管理工具，`task-sessions.mjs` 管理本地续聊索引，`git-isolation.mjs` 提供 Git 独立副本创建/采集/合回/清理，`run-monitor.mjs` 记录实时监控状态，`model-settings.mjs` 和 `desk-backend.mjs` 提供控制台数据，`ui/` 保存控制台源码。构建生成 `ui/model-settings.html` 和 `ui/run-monitor.html`。测试使用隔离的模拟 Codex 进程与临时 Git 仓库检查默认派活、会话隔离、只读转写入、独立副本和实时监控流程。
 
 ## 上游署名
 
