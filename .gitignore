@@ -1,5 +1,6 @@
 node_modules/
 /ui/model-settings.html
+/ui/run-monitor.html
 /.locks/
 /task-sessions/
 /data/

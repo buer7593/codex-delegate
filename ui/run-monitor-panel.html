@@ -1,0 +1,74 @@
+      <section class="panel-card monitor-sticky-card" id="monitorStickyCard" tabindex="-1">
+        <div class="monitor-head-row">
+          <div class="monitor-badges">
+            <span class="meta-pill monitor-exec-badge" id="monitorExecBadge">Codex</span>
+            <span class="meta-pill" id="monitorStatusBadge">空闲</span>
+            <span class="meta-pill" id="monitorModelBadge" hidden></span>
+            <span class="meta-pill" id="monitorEffortBadge" hidden></span>
+            <span class="meta-pill" id="monitorFastBadge" hidden>⚡ 极速</span>
+          </div>
+          <div class="monitor-head-actions">
+            <span class="monitor-elapsed" id="monitorElapsed">--</span>
+            <button type="button" class="btn monitor-cancel-btn" id="btnCancelRun" hidden>中止本单</button>
+          </div>
+        </div>
+        <div class="monitor-task-preview" id="monitorTaskPreview">当前暂无派单记录。通过 /codex-delegate 或「给 Codex 派活」发起任务后，这里会实时展示进度、命令流与 Diff。</div>
+        <div class="monitor-progress-row">
+          <div class="progress-track monitor-progress-track">
+            <div class="progress-fill monitor-progress-fill" id="monitorProgressBar" style="width:0%"></div>
+          </div>
+          <span class="monitor-progress-pct" id="monitorProgressText">0%</span>
+        </div>
+        <div class="monitor-meta-foot">
+          <span id="monitorWorkspace">—</span>
+          <span id="monitorSyncHint">等待连接</span>
+        </div>
+      </section>
+
+      <section class="monitor-token-grid" id="monitorTokenGrid" hidden>
+        <article class="panel-card monitor-token-card">
+          <span class="monitor-token-label">输入 Token</span>
+          <strong class="monitor-token-val" id="monitorInputTokens">0</strong>
+        </article>
+        <article class="panel-card monitor-token-card">
+          <span class="monitor-token-label">缓存命中</span>
+          <strong class="monitor-token-val" id="monitorCachedTokens">0</strong>
+        </article>
+        <article class="panel-card monitor-token-card">
+          <span class="monitor-token-label">输出 Token</span>
+          <strong class="monitor-token-val" id="monitorOutputTokens">0</strong>
+        </article>
+      </section>
+
+      <section class="panel-card monitor-section">
+        <div class="card-header">
+          <h2 class="card-title"><span class="petal"></span>命令执行流</h2>
+          <span class="meta-pill" id="monitorCmdCount">0 条</span>
+        </div>
+        <div class="monitor-list" id="monitorCommandList">
+          <div class="monitor-empty">暂无命令执行记录</div>
+        </div>
+      </section>
+
+      <section class="panel-card monitor-section">
+        <div class="card-header">
+          <h2 class="card-title"><span class="petal jade"></span>文件变更与 Diff</h2>
+          <div class="monitor-diff-actions">
+            <span class="meta-pill" id="monitorFileCount">0 个文件</span>
+            <button type="button" class="btn btn-ghost monitor-toggle-btn" id="btnToggleDiff" aria-controls="monitorDiffBox" aria-expanded="false" hidden>展开 Diff</button>
+          </div>
+        </div>
+        <div class="monitor-file-list" id="monitorFileList">
+          <div class="monitor-empty">暂无文件变更记录</div>
+        </div>
+        <pre class="monitor-diff-box" id="monitorDiffBox" hidden></pre>
+      </section>
+
+      <section class="panel-card monitor-section" id="monitorSummarySection" hidden>
+        <div class="card-header">
+          <h2 class="card-title"><span class="petal"></span>执行摘要</h2>
+          <span class="meta-pill" id="monitorExitBadge" hidden>exit 0</span>
+        </div>
+        <div class="monitor-summary-text" id="monitorSummaryText"></div>
+      </section>
+
