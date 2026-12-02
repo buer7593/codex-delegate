@@ -317,89 +317,196 @@
     </div>
 
     <div class="agent-panel" id="monitorPanel" role="tabpanel" aria-labelledby="monitorTab" tabindex="0" hidden>
-      <section class="panel-card monitor-sticky-card" id="monitorStickyCard">
-        <div class="monitor-head-row">
-          <div class="monitor-badges">
-            <span class="meta-pill monitor-exec-badge" id="monitorExecBadge">Codex</span>
-            <span class="meta-pill" id="monitorStatusBadge">空闲</span>
-            <span class="meta-pill" id="monitorModelBadge" hidden></span>
-            <span class="meta-pill" id="monitorEffortBadge" hidden></span>
-            <span class="meta-pill" id="monitorFastBadge" hidden>⚡ 极速</span>
+      <div class="monitor-shell" id="monitorShell" data-executor="codex">
+        <!-- 顶部控制条：执行器预切 / Fast 闪电开关 / 实时同步 / 自动跟随 -->
+        <header class="monitor-topbar">
+          <div class="monitor-dispatch-group">
+            <span class="monitor-top-label">下一个派发任务给</span>
+            <div class="monitor-seg-pill" role="group" aria-label="切换下一个执行器">
+              <button type="button" class="monitor-seg-btn active" id="btnNextCodex" data-next-exec="codex" aria-pressed="true">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3.5 3.5 0 0 1 3.1 1.9l4.1 2.4a3.5 3.5 0 0 1 1.3 4.8 3.5 3.5 0 0 1-1.3 4.8l-4.1 2.4A3.5 3.5 0 0 1 12 21a3.5 3.5 0 0 1-3.1-1.7L4.8 17A3.5 3.5 0 0 1 3.5 12a3.5 3.5 0 0 1 1.3-4.8l4.1-2.3A3.5 3.5 0 0 1 12 3Z"/><circle cx="12" cy="12" r="2.7"/></svg>
+                <span>Codex</span>
+              </button>
+              <button type="button" class="monitor-seg-btn" id="btnNextDsh" data-next-exec="dsh" aria-pressed="false">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 12.2c-1.8 3.6-5.2 5.8-9.3 5.8-4.7 0-8.2-3-8.7-7.1 2.2.8 4.4.4 6.2-1 1.6-1.3 2.5-3.1 2.6-5.2 2.9 1.2 4.9 3.8 5.6 7 .9-1.1 2.1-1.9 3.6-2.2-.3 1-.3 1.9 0 2.7Z"/></svg>
+                <span>DSH</span>
+              </button>
+            </div>
+            <div class="monitor-fast-wrap" id="monitorFastWrap">
+              <span class="monitor-fast-label">Codex Fast</span>
+              <button type="button" class="monitor-fast-toggle" id="btnMonitorFast" role="switch" aria-checked="false" title="切换 Codex 极速推理模式">
+                <span class="fast-sparkle s1" aria-hidden="true"></span>
+                <span class="fast-sparkle s2" aria-hidden="true"></span>
+                <span class="fast-sparkle s3" aria-hidden="true"></span>
+                <span class="fast-thumb" aria-hidden="true">⚡</span>
+              </button>
+            </div>
           </div>
-          <div class="monitor-head-actions">
-            <span class="monitor-elapsed" id="monitorElapsed">--</span>
-            <button type="button" class="btn monitor-cancel-btn" id="btnCancelRun" hidden>中止本单</button>
+
+          <div class="monitor-top-right">
+            <span class="monitor-sync-pill" id="monitorSyncPill">
+              <span class="monitor-sync-dot" aria-hidden="true"></span>
+              <span id="monitorSyncHint">空闲待命</span>
+            </span>
+            <button type="button" class="monitor-follow-btn active" id="btnAutoFollow" aria-pressed="true" title="运行时吸顶进度条并自动跟随命令流">
+              <span class="follow-track" aria-hidden="true"><span class="follow-thumb"></span></span>
+              <span>自动跟随</span>
+            </button>
+            <button type="button" class="art-btn monitor-icon-btn" id="btnRefreshRuns" title="立即刷新监控">↻</button>
+          </div>
+        </header>
+
+        <!-- 运行中切换下一轮执行器横幅 -->
+        <div class="monitor-switch-banner" id="monitorSwitchBanner" hidden></div>
+
+        <!-- 宽屏双栏 / 窄屏单栏主体 -->
+        <div class="monitor-layout" id="monitorLayout">
+          <aside class="monitor-sidebar" id="monitorSidebar" aria-label="派单会话历史">
+            <div class="monitor-brand-head">
+              <div class="monitor-brand-logos">
+                <span class="monitor-logo-orb antigravity" title="Antigravity">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3L12 2z"/></svg>
+                </span>
+                <span class="monitor-logo-orb executor" id="monitorBrandExecOrb" title="当前执行器">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a3.5 3.5 0 0 1 3.1 1.9l4.1 2.4a3.5 3.5 0 0 1 1.3 4.8 3.5 3.5 0 0 1-1.3 4.8l-4.1 2.4A3.5 3.5 0 0 1 12 21a3.5 3.5 0 0 1-3.1-1.7L4.8 17A3.5 3.5 0 0 1 3.5 12a3.5 3.5 0 0 1 1.3-4.8l4.1-2.3A3.5 3.5 0 0 1 12 3Z"/><circle cx="12" cy="12" r="2.7"/></svg>
+                </span>
+              </div>
+              <div class="monitor-brand-text">
+                <strong id="monitorBrandTitle">Antigravity × Codex</strong>
+                <span>单向实时监控</span>
+              </div>
+            </div>
+
+            <div class="monitor-search-box">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="monitorSearchInput" placeholder="搜索对话..." aria-label="搜索监控历史" />
+            </div>
+
+            <div class="monitor-history-tree" id="monitorHistoryList">
+              <div class="monitor-empty">暂无历史派单</div>
+            </div>
+          </aside>
+
+          <div class="monitor-stream" id="monitorStream">
+            <!-- 窄侧栏折叠历史栏 -->
+            <div class="monitor-mobile-bar" id="monitorMobileBar">
+              <span class="monitor-mobile-title" id="monitorMobileTitle">当前暂无派单记录</span>
+              <button type="button" class="monitor-mobile-toggle" id="btnToggleMobileHistory" aria-expanded="false">
+                <span id="monitorMobileCount">0轮</span>
+                <span aria-hidden="true">⌄</span>
+              </button>
+            </div>
+
+            <div class="monitor-empty-card" id="monitorEmptyCard">
+              <div class="monitor-empty-title">暂无运行中或历史派单</div>
+              <div class="monitor-empty-desc">通过 `/codex-delegate`、「给 Codex 派活」或 `delegate_dsh` 发起任务后，这里会实时展示进度流、命令耗时、红绿 Diff 与 Token 缓存命中率。</div>
+            </div>
+
+            <div class="monitor-conversation" id="monitorConversation" hidden>
+              <!-- 右对齐：Antigravity 派单侧 -->
+              <div class="monitor-dispatch-turn">
+                <div class="monitor-turn-meta right">
+                  <span id="monitorDispatchMeta">Gemini · 12-02 00:00</span>
+                  <span class="monitor-round-pill" id="monitorRoundPill">第1轮派单</span>
+                  <strong>Antigravity</strong>
+                  <span class="monitor-avatar antigravity" aria-hidden="true">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.3 7.7L22 12l-7.7 2.3L12 22l-2.3-7.7L2 12l7.7-2.3L12 2z"/></svg>
+                  </span>
+                </div>
+                <div class="monitor-dispatch-bubble" id="monitorTaskBubble"></div>
+              </div>
+
+              <!-- 左对齐：执行器侧 -->
+              <div class="monitor-exec-turn">
+                <div class="monitor-exec-header">
+                  <span class="monitor-avatar executor" id="monitorExecAvatar" aria-hidden="true"></span>
+                  <strong id="monitorExecName">Codex</strong>
+                  <span class="monitor-exec-model" id="monitorModelText">auto</span>
+                  <span class="monitor-exec-effort" id="monitorEffortText" hidden></span>
+                  <span class="monitor-fast-badge" id="monitorFastBadge" hidden title="极速推理已启用">⚡</span>
+                  <span class="monitor-iso-badge" id="monitorIsoBadge" hidden>Git 副本隔离</span>
+                  <span class="monitor-status-pill" id="monitorStatusPill">
+                    <span class="pill-dot" aria-hidden="true"></span>
+                    <span id="monitorStatusText">空闲</span>
+                  </span>
+                </div>
+
+                <!-- 可展开 Token 与缓存汇总 -->
+                <div class="monitor-token-row" id="monitorTokenRow" hidden>
+                  <button type="button" class="monitor-token-summary" id="btnToggleTokens" aria-expanded="false">
+                    <span class="caret" aria-hidden="true">▶</span>
+                    <span id="monitorTokenSummaryText">本轮合计 · 0 tokens</span>
+                  </button>
+                  <div class="monitor-token-details" id="monitorTokenDetails" hidden>
+                    <div class="monitor-token-mini"><span>输入</span><strong id="monitorInputTokens">0</strong></div>
+                    <div class="monitor-token-mini"><span>缓存命中</span><strong id="monitorCachedTokens">0 (0%)</strong></div>
+                    <div class="monitor-token-mini"><span>输出</span><strong id="monitorOutputTokens">0</strong></div>
+                  </div>
+                </div>
+
+                <!-- 主执行卡片（双色边框 + 吸顶流光进度条 + 命令流） -->
+                <section class="monitor-exec-card" id="monitorExecCard">
+                  <div class="monitor-exec-sticky" id="monitorExecSticky">
+                    <div class="monitor-stage-head">
+                      <div class="monitor-stage-left">
+                        <span class="monitor-stage-icon" id="monitorStageIcon" aria-hidden="true"></span>
+                        <button type="button" class="monitor-stage-toggle" id="btnToggleExecBody" aria-expanded="true">
+                          <span id="monitorStageText">等待命令结果 · 0 条命令</span>
+                          <span class="monitor-stage-chevron" aria-hidden="true">⌄</span>
+                        </button>
+                      </div>
+                      <span class="monitor-elapsed" id="monitorElapsed">0秒</span>
+                    </div>
+                    <div class="monitor-main-bar-track" id="monitorMainBarTrack">
+                      <div class="monitor-main-bar-fill" id="monitorProgressBar" style="width:0%"></div>
+                    </div>
+                  </div>
+
+                  <!-- 中止本单折叠确认（仅运行中 Codex 显示） -->
+                  <div class="monitor-abort-wrap" id="monitorAbortWrap" hidden>
+                    <button type="button" class="monitor-abort-trigger" id="btnAbortToggle">中止本单</button>
+                    <div class="monitor-abort-confirm" id="monitorAbortConfirm" hidden>
+                      <span>确定立即中止当前 Codex 任务？</span>
+                      <div class="monitor-abort-actions">
+                        <button type="button" class="art-btn" id="btnAbortNo">取消</button>
+                        <button type="button" class="btn monitor-abort-yes" id="btnCancelRun">确认中止</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="monitor-exec-body" id="monitorExecBody">
+                    <div class="monitor-thoughts-list" id="monitorThoughtsList"></div>
+                    <div class="monitor-list" id="monitorCommandList">
+                      <div class="monitor-empty">暂无命令执行记录</div>
+                    </div>
+                    <div class="monitor-subbar-track" id="monitorSubbarTrack" hidden>
+                      <div class="monitor-subbar-fill" id="monitorSubbarFill" style="width:0%"></div>
+                    </div>
+                  </div>
+                </section>
+
+                <!-- 底部三点渐隐动态提示 -->
+                <div class="monitor-live-hint" id="monitorLiveHint" hidden>
+                  <span class="monitor-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span id="monitorLiveHintText">Codex 正在整理执行结果...</span>
+                </div>
+
+                <!-- 文件变更与红绿 Diff 子卡片 -->
+                <div class="monitor-diff-files" id="monitorDiffFilesList" hidden></div>
+
+                <!-- 总结卡片（带双色左侧高亮竖线） -->
+                <section class="monitor-summary-card" id="monitorSummarySection" hidden>
+                  <div class="monitor-summary-text" id="monitorSummaryText"></div>
+                  <div class="monitor-summary-foot" id="monitorSummaryFoot">
+                    <span id="monitorWorkspaceFoot"></span>
+                    <span class="meta-pill" id="monitorExitBadge" hidden>exit 0</span>
+                  </div>
+                </section>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="monitor-task-preview" id="monitorTaskPreview">当前暂无派单记录。通过 /codex-delegate 或「给 Codex 派活」发起任务后，这里会实时展示进度、命令流与 Diff。</div>
-        <div class="monitor-progress-row">
-          <div class="progress-track monitor-progress-track">
-            <div class="progress-fill monitor-progress-fill" id="monitorProgressBar" style="width:0%"></div>
-          </div>
-          <span class="monitor-progress-pct" id="monitorProgressText">0%</span>
-        </div>
-        <div class="monitor-meta-foot">
-          <span id="monitorWorkspace">—</span>
-          <span id="monitorSyncHint">空闲零轮询</span>
-        </div>
-      </section>
-
-      <section class="monitor-token-grid" id="monitorTokenGrid" hidden>
-        <article class="panel-card monitor-token-card">
-          <span class="monitor-token-label">输入 Token</span>
-          <strong class="monitor-token-val" id="monitorInputTokens">0</strong>
-        </article>
-        <article class="panel-card monitor-token-card">
-          <span class="monitor-token-label">缓存命中</span>
-          <strong class="monitor-token-val" id="monitorCachedTokens">0</strong>
-        </article>
-        <article class="panel-card monitor-token-card">
-          <span class="monitor-token-label">输出 Token</span>
-          <strong class="monitor-token-val" id="monitorOutputTokens">0</strong>
-        </article>
-      </section>
-
-      <section class="panel-card monitor-section">
-        <div class="card-header">
-          <h2 class="card-title"><span class="petal"></span>命令执行流</h2>
-          <span class="meta-pill" id="monitorCmdCount">0 条</span>
-        </div>
-        <div class="monitor-list" id="monitorCommandList">
-          <div class="monitor-empty">暂无命令执行记录</div>
-        </div>
-      </section>
-
-      <section class="panel-card monitor-section">
-        <div class="card-header">
-          <h2 class="card-title"><span class="petal jade"></span>文件变更与 Diff</h2>
-          <div class="monitor-diff-actions">
-            <span class="meta-pill" id="monitorFileCount">0 个文件</span>
-            <button type="button" class="btn btn-ghost monitor-toggle-btn" id="btnToggleDiff" hidden>展开 Diff</button>
-          </div>
-        </div>
-        <div class="monitor-file-list" id="monitorFileList">
-          <div class="monitor-empty">暂无文件变更记录</div>
-        </div>
-        <pre class="monitor-diff-box" id="monitorDiffBox" hidden></pre>
-      </section>
-
-      <section class="panel-card monitor-section" id="monitorSummarySection" hidden>
-        <div class="card-header">
-          <h2 class="card-title"><span class="petal"></span>执行摘要</h2>
-          <span class="meta-pill" id="monitorExitBadge" hidden>exit 0</span>
-        </div>
-        <div class="monitor-summary-text" id="monitorSummaryText"></div>
-      </section>
-
-      <section class="panel-card monitor-section">
-        <div class="card-header">
-          <h2 class="card-title"><span class="petal"></span>最近派单历史</h2>
-          <button type="button" class="btn btn-ghost monitor-toggle-btn" id="btnRefreshRuns">刷新</button>
-        </div>
-        <div class="monitor-history-list" id="monitorHistoryList">
-          <div class="monitor-empty">暂无历史派单</div>
-        </div>
-      </section>
+      </div>
     </div>
 
     <footer class="desk-footer">

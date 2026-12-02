@@ -27,14 +27,21 @@ test('run monitor tracks lifecycle, token cache rate, and persists snapshot', ()
       cancel: () => { cancelled = true; },
     });
 
+    monitor.recordThought(runId, '已定位导出模块缺陷，准备修改并运行单测');
+    monitor.recordThought(runId, JSON.stringify({ taskStatus: 'done', summary: 'should be ignored' }));
     monitor.recordCommand(runId, { id: 'cmd_1', command: 'npm test', status: 'in_progress', exitCode: null });
     let snap = monitor.getRuns();
     assert.equal(snap.activeCount, 1);
+    assert.equal(snap.runs[0].round, 1);
+    assert.equal(snap.runs[0].thoughts.length, 1);
     assert.equal(snap.runs[0].commands.length, 1);
     assert.equal(snap.runs[0].commands[0].status, 'in_progress');
+    assert.ok(snap.runs[0].commands[0].startedAt > 0);
+    assert.equal(snap.runs[0].commands[0].finishedAt, null);
     assert.ok(snap.runs[0].progress > 8 && snap.runs[0].progress <= 92);
 
     monitor.recordCommand(runId, { id: 'cmd_1', command: 'npm test', status: 'completed', exitCode: 0 });
+    assert.ok(monitor.getRuns().runs[0].commands[0].finishedAt >= snap.runs[0].commands[0].startedAt);
     monitor.recordFileChanges(runId, [{ path: 'src/a.js', kind: 'update' }, { path: 'src/b.js', kind: 'add' }]);
     const usage = monitor.recordUsage(runId, { input_tokens: 1000, cached_input_tokens: 750, output_tokens: 120 });
     assert.deepEqual(usage, { inputTokens: 1000, cachedInputTokens: 750, outputTokens: 120, cacheHitPercent: 75 });
@@ -89,6 +96,31 @@ test('run monitor retains at most 20 runs and handles cancelRun safely', () => {
     const snap = monitor.getRuns();
     assert.equal(snap.runs.length, 20);
     assert.equal(snap.runs[0].taskPreview, 'task-24');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('run monitor auto-settles orphan running tasks on reload', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'run-monitor-orphan-'));
+  try {
+    const first = createRunMonitor(dir);
+    const orphanId = first.startRun({
+      executor: 'codex',
+      workspace: 'D:/Demo/App',
+      mode: 'workspace-write',
+      taskPreview: '重启前未结束的孤儿任务',
+    });
+    first.recordCommand(orphanId, { id: 'cmd_x', command: 'npm test', status: 'in_progress', exitCode: null });
+    assert.equal(first.getRuns().activeCount, 1);
+
+    const restarted = createRunMonitor(dir);
+    const snap = restarted.getRuns();
+    assert.equal(snap.activeCount, 0);
+    assert.equal(snap.runs[0].status, 'cancelled');
+    assert.equal(snap.runs[0].progress, 100);
+    assert.equal(snap.runs[0].commands[0].status, 'cancelled');
+    assert.ok(snap.runs[0].finishedAt > 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
