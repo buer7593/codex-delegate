@@ -149,6 +149,7 @@ function runCodex({ workspace, executionWorkspace, isolatedCopy, task, mode, sil
       reasoningEffort: appliedReasoningEffort || selection.effort,
       fastMode: Boolean(requestedProvider === 'openai' && fastMode),
       taskPreview: task.slice(0, 140),
+      taskText: task.slice(0, 800),
       cancel,
     });
 
@@ -201,6 +202,12 @@ function runCodex({ workspace, executionWorkspace, isolatedCopy, task, mode, sil
       }
       if (event.type !== 'item.completed') return;
       const item = event.item;
+      if (item?.type === 'reasoning' || item?.type === 'agent_message') {
+        const thoughtText = typeof item.text === 'string'
+          ? item.text
+          : (Array.isArray(item.content) ? item.content.map(c => c?.text).filter(Boolean).join('\n') : '');
+        if (thoughtText) runMonitor.recordThought(runId, thoughtText);
+      }
       if (item?.type === 'file_change') {
         for (const change of item.changes || []) if (change.path) changes.set(change.path, change.kind);
         runMonitor.recordFileChanges(runId, item.changes || []);
@@ -317,8 +324,10 @@ function runDsh({ workspace, task, mode, provider, model, reasoningEffort, timeo
       reasoningEffort: reasoningEffort || '',
       fastMode: false,
       taskPreview: task.slice(0, 140),
+      taskText: task.slice(0, 800),
       cancel,
     });
+    runMonitor.recordThought(runId, '正在通过 DeepSeek Harness 执行任务…');
     signal?.addEventListener('abort', cancel, { once: true });
     if (signal?.aborted) cancel();
     worker.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); if (stdout.length > 32000) stdout = stdout.slice(-32000); });

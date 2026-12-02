@@ -5,11 +5,14 @@ import path from 'node:path';
 
 const maxRuns = 20;
 const maxCommands = 40;
+const maxThoughts = 12;
 const maxFileChanges = 120;
 const maxCommandLength = 240;
+const maxThoughtLength = 240;
 const maxSummaryLength = 4000;
 const maxDiffLength = 24000;
 const maxTaskPreviewLength = 140;
+const maxTaskTextLength = 800;
 
 function isActiveStatus(status) {
   return status === 'running' || status === 'cancelling';
@@ -17,7 +20,8 @@ function isActiveStatus(status) {
 
 function advanceProgress(run) {
   if (run.status !== 'running') return;
-  const stepBoost = run.commands.length * 6 + run.fileChanges.length * 5;
+  const thoughtBoost = (run.thoughts?.length || 0) * 4;
+  const stepBoost = run.commands.length * 6 + run.fileChanges.length * 5 + thoughtBoost;
   run.progress = Math.min(92, Math.max(run.progress, 12 + stepBoost));
 }
 
@@ -48,11 +52,25 @@ export function captureWorkspaceDiff(workspace) {
   });
 }
 
+function settlePendingCommands(run, endTime, fallbackStatus) {
+  for (const cmd of run.commands || []) {
+    if (cmd.status === 'in_progress') {
+      cmd.status = fallbackStatus;
+    }
+    if (!cmd.finishedAt) {
+      cmd.finishedAt = cmd.startedAt || endTime;
+    }
+  }
+}
+
 // 创建派单实时监控器，负责记录执行进度、命令流、文件变更、单次 Token 用量与中止控制。
 export function createRunMonitor(dataDir) {
   const filePath = path.join(dataDir, 'monitor-runs.json');
   const activeCancels = new Map();
   let runs = loadRuns();
+  if (reconcileOrphanRuns()) {
+    saveRuns();
+  }
 
   function loadRuns() {
     try {
@@ -62,6 +80,26 @@ export function createRunMonitor(dataDir) {
     } catch {
       return [];
     }
+  }
+
+  // 服务重启后，前一次进程遗留的 running/cancelling 记录已无存活子进程，自动收尾避免界面一直计时。
+  function reconcileOrphanRuns() {
+    let changed = false;
+    const now = Date.now();
+    for (const run of runs) {
+      if (!isActiveStatus(run?.status)) continue;
+      const endTime = run.updatedAt || now;
+      run.status = 'cancelled';
+      run.progress = 100;
+      run.finishedAt = run.finishedAt || endTime;
+      run.updatedAt = now;
+      if (!run.summary) {
+        run.summary = '所属派活进程已重启或退出，该任务已自动收尾为已中止。';
+      }
+      settlePendingCommands(run, endTime, 'cancelled');
+      changed = true;
+    }
+    return changed;
   }
 
   function saveRuns() {
@@ -85,14 +123,17 @@ export function createRunMonitor(dataDir) {
   }
 
   return {
-    startRun({ executor, workspace, mode, isolation, provider, model, reasoningEffort, fastMode, taskPreview, cancel }) {
+    startRun({ executor, workspace, mode, isolation, provider, model, reasoningEffort, fastMode, taskPreview, taskText, cancel }) {
       const runId = randomUUID();
       const now = Date.now();
       if (typeof cancel === 'function') {
         activeCancels.set(runId, cancel);
       }
+      const wsKey = String(workspace || '').toLowerCase();
+      const round = runs.filter((item) => String(item.workspace || '').toLowerCase() === wsKey).length + 1;
       const entry = {
         runId,
+        round,
         executor: executor || 'codex',
         workspace: workspace || '',
         mode: mode || 'read-only',
@@ -102,9 +143,11 @@ export function createRunMonitor(dataDir) {
         reasoningEffort: reasoningEffort || '',
         fastMode: Boolean(fastMode),
         taskPreview: String(taskPreview || '').slice(0, maxTaskPreviewLength),
+        taskText: String(taskText || taskPreview || '').slice(0, maxTaskTextLength),
         status: 'running',
         progress: 8,
         exitCode: null,
+        thoughts: [],
         commands: [],
         fileChanges: [],
         diff: '',
@@ -120,28 +163,52 @@ export function createRunMonitor(dataDir) {
       return runId;
     },
 
+    recordThought(runId, text) {
+      const run = findRun(runId);
+      if (!run) return;
+      const clean = String(text || '').trim();
+      if (!clean) return;
+      if (clean.startsWith('{') && clean.includes('"taskStatus"')) return;
+      const snippet = clean.slice(0, maxThoughtLength);
+      if (!Array.isArray(run.thoughts)) run.thoughts = [];
+      if (run.thoughts.at(-1)?.text === snippet) return;
+      run.thoughts.push({ text: snippet, timestamp: Date.now() });
+      if (run.thoughts.length > maxThoughts) {
+        run.thoughts = run.thoughts.slice(-maxThoughts);
+      }
+      advanceProgress(run);
+      run.updatedAt = Date.now();
+      saveRuns();
+    },
+
     recordCommand(runId, { id, command, status, exitCode }) {
       const run = findRun(runId);
       if (!run) return;
+      const now = Date.now();
       const cmdText = String(command || '').slice(0, maxCommandLength);
       const existing = id ? run.commands.find((item) => item.id === id) : null;
       if (existing) {
         if (cmdText) existing.command = cmdText;
         if (status !== undefined) existing.status = status;
         if (exitCode !== undefined) existing.exitCode = exitCode;
+        if (status && status !== 'in_progress' && !existing.finishedAt) {
+          existing.finishedAt = now;
+        }
       } else {
         run.commands.push({
           id: id ?? null,
           command: cmdText,
           status: status ?? null,
           exitCode: exitCode ?? null,
+          startedAt: now,
+          finishedAt: status === 'in_progress' ? null : now,
         });
         if (run.commands.length > maxCommands) {
           run.commands = run.commands.slice(-maxCommands);
         }
       }
       advanceProgress(run);
-      run.updatedAt = Date.now();
+      run.updatedAt = now;
       saveRuns();
     },
 
@@ -176,7 +243,8 @@ export function createRunMonitor(dataDir) {
       const run = findRun(runId);
       if (!run) return;
       const now = Date.now();
-      run.status = status || 'failed';
+      const finalStatus = status || 'failed';
+      run.status = finalStatus;
       run.progress = 100;
       run.exitCode = exitCode ?? null;
       run.summary = String(summary || '').slice(0, maxSummaryLength);
@@ -184,6 +252,7 @@ export function createRunMonitor(dataDir) {
       if (usage !== undefined && usage !== null) {
         run.usage = usage;
       }
+      settlePendingCommands(run, now, ['cancelled', 'timed_out', 'failed', 'rejected'].includes(finalStatus) ? finalStatus : 'completed');
       run.finishedAt = now;
       run.updatedAt = now;
       saveRuns();
@@ -192,11 +261,23 @@ export function createRunMonitor(dataDir) {
     cancelRun(runId) {
       const run = findRun(runId);
       const cancel = activeCancels.get(runId);
-      if (!run || !cancel || !isActiveStatus(run.status)) {
+      if (!run || !isActiveStatus(run.status)) {
         return { ok: false, message: '该派单已结束或不支持中止。' };
       }
+      const now = Date.now();
+      if (!cancel) {
+        activeCancels.delete(runId);
+        run.status = 'cancelled';
+        run.progress = 100;
+        run.finishedAt = run.finishedAt || now;
+        run.updatedAt = now;
+        if (!run.summary) run.summary = '任务已手动收尾为已中止。';
+        settlePendingCommands(run, now, 'cancelled');
+        saveRuns();
+        return { ok: true, runId };
+      }
       run.status = 'cancelling';
-      run.updatedAt = Date.now();
+      run.updatedAt = now;
       saveRuns();
       try {
         cancel();
@@ -212,6 +293,7 @@ export function createRunMonitor(dataDir) {
       const activeCount = sorted.filter((item) => isActiveStatus(item.status)).length;
       const snapshot = sorted.map((item) => ({
         ...item,
+        thoughts: (item.thoughts || []).map((t) => ({ ...t })),
         commands: item.commands.map((cmd) => ({ ...cmd })),
         fileChanges: item.fileChanges.map((fc) => ({ ...fc })),
         usage: item.usage ? { ...item.usage } : null,

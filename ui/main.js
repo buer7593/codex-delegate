@@ -397,9 +397,20 @@ const dshControls = [
 ];
 let monitorSnapshot = { activeCount: 0, runs: [] };
 let selectedRunId = null;
+let userPinnedRunId = null;
 let monitorPollTimer = null;
-let diffExpanded = false;
 let cancellingRunId = null;
+let nextExecutorChoice = 'codex';
+let autoFollowEnabled = true;
+let monitorSearchQuery = '';
+let tokenDetailsExpanded = false;
+let abortConfirmOpen = false;
+let mobileHistoryOpen = false;
+const collapsedGroups = new Set();
+const manualExecBodyExpanded = new Map();
+const expandedDiffFiles = new Set();
+const seenFinishedRuns = new Set();
+let lastSnapshotAt = Date.now();
 
 function selectAgentTab(selectedTab) {
   for (const tab of agentTabs) {
@@ -681,6 +692,7 @@ function render(nextState, keepDshUsage = false) {
 
   $('codexHomeLabel').textContent = `Codex 目录：${codexHome || '~/.codex'} · MCP 白名单 + 互斥锁 + 结构化回执`;
   renderDsh();
+  renderNextExecutorControls();
   updateMonitorTabBadge(state.activeRunCount ?? monitorSnapshot.activeCount ?? 0);
   if ((state.activeRunCount ?? 0) > 0) {
     startMonitorPolling();
@@ -689,7 +701,7 @@ function render(nextState, keepDshUsage = false) {
 }
 
 const MONITOR_STATUS_LABELS = {
-  running: '运行中',
+  running: '执行中',
   cancelling: '中止中…',
   reported_done: '已完成',
   blocked: '已阻塞',
@@ -699,12 +711,174 @@ const MONITOR_STATUS_LABELS = {
   rejected: '已拒绝',
 };
 
-function formatElapsed(ms) {
+function isRunActive(status) {
+  return status === 'running' || status === 'cancelling';
+}
+
+function isRunFailed(status) {
+  return ['failed', 'timed_out', 'cancelled', 'rejected'].includes(status);
+}
+
+function getRunTone(status) {
+  if (isRunActive(status)) return 'running';
+  if (status === 'blocked') return 'warn';
+  if (isRunFailed(status)) return 'failed';
+  return 'done';
+}
+
+// 纯 DOM 解析行内 `code` 胶囊（绝不使用 innerHTML，防范 XSS）。
+function renderInlineCodeText(container, text) {
+  const raw = String(text || '');
+  const regex = /`([^`\n]+)`/g;
+  const fragment = document.createDocumentFragment();
+  let lastIndex = 0;
+  let match;
+  while ((match = regex.exec(raw)) !== null) {
+    if (match.index > lastIndex) {
+      fragment.appendChild(document.createTextNode(raw.slice(lastIndex, match.index)));
+    }
+    const code = document.createElement('code');
+    code.className = 'monitor-inline-code';
+    code.textContent = match[1];
+    fragment.appendChild(code);
+    lastIndex = regex.lastIndex;
+  }
+  if (lastIndex < raw.length) {
+    fragment.appendChild(document.createTextNode(raw.slice(lastIndex)));
+  }
+  container.replaceChildren(fragment);
+}
+
+function createFolderSvg() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('class', 'monitor-group-folder-icon');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z');
+  svg.appendChild(p);
+  return svg;
+}
+
+function formatMonitorElapsed(ms) {
   const sec = Math.max(0, Math.floor((ms || 0) / 1000));
-  if (sec < 60) return `${sec}s`;
+  if (sec < 60) return `${sec}秒`;
   const min = Math.floor(sec / 60);
   const rem = sec % 60;
-  return `${min}m ${String(rem).padStart(2, '0')}s`;
+  return `${min}分${String(rem).padStart(2, '0')}秒`;
+}
+
+function formatMonitorShortTime(ts) {
+  if (!ts) return '--:--';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatMonitorFullTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${formatMonitorShortTime(ts)}`;
+}
+
+function formatTokensCompact(n) {
+  const val = Number(n) || 0;
+  if (val >= 1000) return `${(val / 1000).toFixed(1).replace(/\.0$/, '.0')}k`;
+  return String(val);
+}
+
+function workspaceFolderName(ws) {
+  if (!ws) return '默认工作区';
+  const parts = String(ws).replace(/\\/g, '/').split('/').filter(Boolean);
+  return parts.at(-1) || ws;
+}
+
+function createExecutorSvg(execType) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  if (execType === 'dsh') {
+    svg.setAttribute('fill', 'currentColor');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M21 12.2c-1.8 3.6-5.2 5.8-9.3 5.8-4.7 0-8.2-3-8.7-7.1 2.2.8 4.4.4 6.2-1 1.6-1.3 2.5-3.1 2.6-5.2 2.9 1.2 4.9 3.8 5.6 7 .9-1.1 2.1-1.9 3.6-2.2-.3 1-.3 1.9 0 2.7Z');
+    svg.appendChild(path);
+  } else {
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M12 3a3.5 3.5 0 0 1 3.1 1.9l4.1 2.4a3.5 3.5 0 0 1 1.3 4.8 3.5 3.5 0 0 1-1.3 4.8l-4.1 2.4A3.5 3.5 0 0 1 12 21a3.5 3.5 0 0 1-3.1-1.7L4.8 17A3.5 3.5 0 0 1 3.5 12a3.5 3.5 0 0 1 1.3-4.8l4.1-2.3A3.5 3.5 0 0 1 12 3Z');
+    const circle = document.createElementNS(ns, 'circle');
+    circle.setAttribute('cx', '12');
+    circle.setAttribute('cy', '12');
+    circle.setAttribute('r', '2.7');
+    svg.append(path, circle);
+  }
+  return svg;
+}
+
+// 纯 DOM 语法高亮终端命令（安全转义，无 HTML 字符串拼接）。
+function appendHighlightedCommand(container, rawCommand) {
+  const text = String(rawCommand || '（命令执行）');
+  const tokenRegex = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`|\s+|[^\s"'`]+)/g;
+  const subVerbs = new Set(['run', 'test', 'lint', 'build', 'dev', 'start', 'status', 'diff', 'check', 'exec', 'install', 'ci']);
+  let wordIndex = 0;
+  let match;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    const tok = match[0];
+    if (/^\s+$/.test(tok)) {
+      container.appendChild(document.createTextNode(tok));
+      continue;
+    }
+    const span = document.createElement('span');
+    if (wordIndex === 0) span.className = 'cmd-bin';
+    else if (/^["'`]/.test(tok)) span.className = 'cmd-str';
+    else if (/^-/.test(tok)) span.className = 'cmd-flag';
+    else if (wordIndex === 1 || subVerbs.has(tok)) span.className = 'cmd-sub';
+    span.textContent = tok;
+    container.appendChild(span);
+    wordIndex += 1;
+  }
+}
+
+function parseDiffSections(diffText, fileChanges = []) {
+  const map = new Map();
+  if (diffText) {
+    const chunks = String(diffText).split(/^diff --git /m).filter(Boolean);
+    for (const chunk of chunks) {
+      const lines = chunk.split(/\r?\n/);
+      const head = lines[0] || '';
+      const match = head.match(/a\/(.+?)\s+b\/(.+)$/);
+      const file = match ? match[2] : (head.split(/\s+/).at(-1) || '变更文件');
+      let kind = 'mod';
+      if (chunk.includes('new file mode')) kind = 'add';
+      else if (chunk.includes('deleted file mode')) kind = 'del';
+      const bodyLines = lines.slice(1).filter((l) => !l.startsWith('index ') && !l.startsWith('--- ') && !l.startsWith('+++ ') && !l.startsWith('new file mode') && !l.startsWith('deleted file mode'));
+      map.set(file, { file, kind, diffLines: bodyLines });
+    }
+  }
+  for (const fc of fileChanges || []) {
+    if (!fc?.file) continue;
+    const norm = String(fc.file).replace(/\\/g, '/');
+    const existing = map.get(norm) || map.get(fc.file);
+    if (!existing) {
+      const k = fc.kind === 'add' ? 'add' : (fc.kind === 'delete' || fc.kind === 'del') ? 'del' : 'mod';
+      map.set(norm, { file: fc.file, kind: k, diffLines: [] });
+    }
+  }
+  return [...map.values()];
 }
 
 function updateMonitorTabBadge(activeCount) {
@@ -717,194 +891,443 @@ function updateMonitorTabBadge(activeCount) {
   dot.classList.toggle('pulse', active);
 }
 
-function renderDiffLines(diffText) {
-  const box = $('monitorDiffBox');
-  if (!diffText) {
-    box.hidden = true;
-    box.replaceChildren();
+function renderNextExecutorControls() {
+  const isCodex = nextExecutorChoice !== 'dsh';
+  const btnCodex = $('btnNextCodex');
+  const btnDsh = $('btnNextDsh');
+  btnCodex.classList.toggle('active', isCodex);
+  btnCodex.setAttribute('aria-pressed', String(isCodex));
+  btnDsh.classList.toggle('active', !isCodex);
+  btnDsh.setAttribute('aria-pressed', String(!isCodex));
+
+  $('monitorFastWrap').classList.toggle('is-hidden', !isCodex);
+  const fastOn = Boolean(state?.fastMode);
+  const fastBtn = $('btnMonitorFast');
+  fastBtn.classList.toggle('on', fastOn);
+  fastBtn.setAttribute('aria-checked', String(fastOn));
+  fastBtn.disabled = busy || !state || (state.provider || 'openai') !== 'openai';
+}
+
+function renderSwitchBanner(current) {
+  const banner = $('monitorSwitchBanner');
+  const activeRun = monitorSnapshot.runs?.find((r) => isRunActive(r.status)) || (current && isRunActive(current.status) ? current : null);
+  if (!activeRun) {
+    banner.hidden = true;
+    banner.textContent = '';
     return;
   }
-  box.hidden = !diffExpanded;
-  if (!diffExpanded) return;
-  const lines = diffText.split(/\r?\n/);
-  const fragment = document.createDocumentFragment();
-  for (const line of lines) {
-    const span = document.createElement('span');
-    let cls = 'diff-line';
-    if (line.startsWith('+') && !line.startsWith('+++')) cls += ' add';
-    else if (line.startsWith('-') && !line.startsWith('---')) cls += ' del';
-    else if (line.startsWith('@@')) cls += ' hunk';
-    span.className = cls;
-    span.textContent = line;
-    fragment.appendChild(span);
+  const runningExec = activeRun.executor === 'dsh' ? 'dsh' : 'codex';
+  if (runningExec !== nextExecutorChoice) {
+    banner.hidden = false;
+    const nextLabel = nextExecutorChoice === 'dsh' ? 'DSH' : 'Codex';
+    const curLabel = runningExec === 'dsh' ? 'DSH' : 'Codex';
+    banner.textContent = `下一单派给 ${nextLabel} · 当前由 ${curLabel} 执行`;
+  } else {
+    banner.hidden = true;
+    banner.textContent = '';
   }
-  box.replaceChildren(fragment);
+}
+
+function renderHistoryTree(runs, activeRunId) {
+  const container = $('monitorHistoryList');
+  const query = monitorSearchQuery.trim().toLowerCase();
+  const filtered = query
+    ? runs.filter((item) =>
+        (item.taskPreview || '').toLowerCase().includes(query)
+        || (item.workspace || '').toLowerCase().includes(query)
+        || (item.model || '').toLowerCase().includes(query))
+    : runs;
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="monitor-empty">${runs.length ? '未找到匹配的派单对话' : '暂无历史派单'}</div>`;
+    return;
+  }
+
+  // 按工作区目录分组展示（类似帖子左侧 📁 项目目录折叠树）。
+  const groups = new Map();
+  for (const item of filtered) {
+    const key = String(item.workspace || '默认工作区');
+    const normKey = key.toLowerCase();
+    if (!groups.has(normKey)) {
+      groups.set(normKey, { key: normKey, title: workspaceFolderName(key), fullPath: key, items: [] });
+    }
+    groups.get(normKey).items.push(item);
+  }
+
+  const fragment = document.createDocumentFragment();
+  for (const group of groups.values()) {
+    const wrap = document.createElement('div');
+    wrap.className = 'monitor-group';
+
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'monitor-group-head';
+    const isCollapsed = collapsedGroups.has(group.key) && !query;
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'monitor-group-name';
+    nameSpan.title = group.fullPath;
+    const caretEl = document.createElement('span');
+    caretEl.textContent = isCollapsed ? '▸' : '▾';
+    const titleEl = document.createElement('span');
+    titleEl.textContent = group.title;
+    nameSpan.append(caretEl, createFolderSvg(), titleEl);
+    const countSpan = document.createElement('span');
+    countSpan.className = 'monitor-group-count';
+    countSpan.textContent = String(group.items.length);
+    head.append(nameSpan, countSpan);
+
+    const list = document.createElement('div');
+    list.className = 'monitor-group-list';
+    list.hidden = isCollapsed;
+
+    head.addEventListener('click', () => {
+      if (collapsedGroups.has(group.key)) collapsedGroups.delete(group.key);
+      else collapsedGroups.add(group.key);
+      renderHistoryTree(runs, activeRunId);
+    });
+
+    for (const item of group.items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `monitor-history-item${item.runId === activeRunId ? ' active' : ''}`;
+
+      const row1 = document.createElement('div');
+      row1.className = 'monitor-hist-row1';
+      const title = document.createElement('span');
+      title.className = 'monitor-hist-title';
+      title.textContent = item.taskPreview || workspaceFolderName(item.workspace);
+      const dot = document.createElement('span');
+      const tone = getRunTone(item.status);
+      dot.className = `monitor-hist-dot${tone === 'done' ? '' : ` ${tone}`}`;
+      row1.append(title, dot);
+
+      const meta = document.createElement('div');
+      meta.className = 'monitor-hist-meta';
+      const execLabel = item.executor === 'dsh' ? 'DSH' : 'Codex';
+      meta.textContent = `✦→${execLabel} · ${formatMonitorShortTime(item.startedAt)} · ${item.model || 'auto'}`;
+
+      btn.append(row1, meta);
+      btn.addEventListener('click', () => {
+        selectedRunId = item.runId;
+        userPinnedRunId = isRunActive(item.status) ? null : item.runId;
+        abortConfirmOpen = false;
+        mobileHistoryOpen = false;
+        $('monitorSidebar').classList.remove('is-open');
+        $('btnToggleMobileHistory').setAttribute('aria-expanded', 'false');
+        renderMonitor(monitorSnapshot);
+      });
+      list.appendChild(btn);
+    }
+
+    wrap.append(head, list);
+    fragment.appendChild(wrap);
+  }
+  container.replaceChildren(fragment);
 }
 
 function renderMonitor(snapshot) {
   if (!snapshot || !Array.isArray(snapshot.runs)) return;
   monitorSnapshot = snapshot;
+  lastSnapshotAt = Date.now();
   const { activeCount, runs } = snapshot;
   updateMonitorTabBadge(activeCount);
   if (activeCount > 0) startMonitorPolling();
   else stopMonitorPolling();
 
-  const current = runs.find((item) => item.runId === selectedRunId) || runs[0] || null;
+  const runningRun = runs.find((item) => isRunActive(item.status)) || null;
+  let current = null;
+  if (userPinnedRunId) {
+    current = runs.find((item) => item.runId === userPinnedRunId) || null;
+  }
+  if (!current && autoFollowEnabled && runningRun) {
+    current = runningRun;
+  }
+  if (!current) {
+    current = runs.find((item) => item.runId === selectedRunId) || runningRun || runs[0] || null;
+  }
   selectedRunId = current ? current.runId : null;
 
-  const execBadge = $('monitorExecBadge');
-  const statusBadge = $('monitorStatusBadge');
-  const modelBadge = $('monitorModelBadge');
-  const effortBadge = $('monitorEffortBadge');
-  const fastBadge = $('monitorFastBadge');
-  const progressBar = $('monitorProgressBar');
-  const cancelBtn = $('btnCancelRun');
+  const execType = current ? (current.executor === 'dsh' ? 'dsh' : 'codex') : nextExecutorChoice;
+  const shell = $('monitorShell');
+  shell.dataset.executor = execType;
+  $('monitorBrandTitle').textContent = `Antigravity × ${execType === 'dsh' ? 'DSH' : 'Codex'}`;
+  $('monitorBrandExecOrb').replaceChildren(createExecutorSvg(execType));
+
+  const syncPill = $('monitorSyncPill');
+  syncPill.classList.toggle('live', activeCount > 0);
+  $('monitorSyncHint').textContent = activeCount > 0 ? '实时同步' : '空闲待命';
+
+  renderNextExecutorControls();
+  renderSwitchBanner(current);
+  renderHistoryTree(runs, selectedRunId);
+
+  $('monitorMobileCount').textContent = `${runs.length}轮`;
 
   if (!current) {
-    execBadge.textContent = '空闲';
-    execBadge.className = 'meta-pill monitor-exec-badge';
-    statusBadge.textContent = '暂无派单';
-    modelBadge.hidden = effortBadge.hidden = fastBadge.hidden = true;
-    $('monitorElapsed').textContent = '--';
-    cancelBtn.hidden = true;
-    $('monitorTaskPreview').textContent = '当前暂无派单记录。通过 /codex-delegate 或「给 Codex 派活」发起任务后，这里会实时展示进度、命令流与 Diff。';
-    progressBar.style.width = '0%';
-    progressBar.className = 'progress-fill monitor-progress-fill';
-    $('monitorProgressText').textContent = '0%';
-    $('monitorWorkspace').textContent = '—';
-    $('monitorSyncHint').textContent = '空闲零轮询';
-    $('monitorTokenGrid').hidden = true;
-    $('monitorCmdCount').textContent = '0 条';
-    $('monitorCommandList').innerHTML = '<div class="monitor-empty">暂无命令执行记录</div>';
-    $('monitorFileCount').textContent = '0 个文件';
-    $('btnToggleDiff').hidden = true;
-    $('monitorFileList').innerHTML = '<div class="monitor-empty">暂无文件变更记录</div>';
-    renderDiffLines('');
-    $('monitorSummarySection').hidden = true;
-    $('monitorHistoryList').innerHTML = '<div class="monitor-empty">暂无历史派单</div>';
+    $('monitorMobileTitle').textContent = '当前暂无派单记录';
+    $('monitorEmptyCard').hidden = false;
+    $('monitorConversation').hidden = true;
     return;
   }
 
-  const isRunning = current.status === 'running' || current.status === 'cancelling';
-  const execType = current.executor === 'dsh' ? 'dsh' : 'codex';
-  execBadge.textContent = execType === 'dsh' ? 'DSH' : 'Codex';
-  execBadge.className = `meta-pill monitor-exec-badge ${execType}`;
-  statusBadge.textContent = MONITOR_STATUS_LABELS[current.status] || current.status;
-  modelBadge.hidden = !current.model;
-  modelBadge.textContent = current.provider ? `${current.provider}/${current.model}` : current.model;
-  effortBadge.hidden = !current.reasoningEffort;
-  effortBadge.textContent = current.reasoningEffort;
-  fastBadge.hidden = !current.fastMode;
-  $('monitorElapsed').textContent = formatElapsed(current.elapsedMs);
+  $('monitorEmptyCard').hidden = true;
+  $('monitorConversation').hidden = false;
 
-  cancelBtn.hidden = !isRunning;
-  cancelBtn.disabled = current.status === 'cancelling' || cancellingRunId === current.runId;
-  cancelBtn.textContent = current.status === 'cancelling' ? '中止中…' : '中止本单';
+  const isRunning = isRunActive(current.status);
+  const tone = getRunTone(current.status);
+  const doneSuccess = tone === 'done';
+  const execLabel = execType === 'dsh' ? 'DSH' : 'Codex';
 
-  $('monitorTaskPreview').textContent = current.taskPreview || '（未提供任务摘要）';
-  const pct = Math.max(0, Math.min(100, Number(current.progress) || 0));
-  progressBar.style.width = `${pct}%`;
-  const failed = ['failed', 'timed_out', 'cancelled', 'rejected'].includes(current.status);
-  progressBar.className = `progress-fill monitor-progress-fill ${execType}${isRunning ? ' running' : ''}${failed ? ' failed' : ''}`;
-  $('monitorProgressText').textContent = `${pct}%`;
-  $('monitorWorkspace').textContent = current.workspace || '—';
-  $('monitorSyncHint').textContent = activeCount > 0 ? '实时同步中（1s）' : '已停止轮询';
+  $('monitorMobileTitle').textContent = current.taskPreview || workspaceFolderName(current.workspace);
 
-  const tokenGrid = $('monitorTokenGrid');
+  // 派单侧信息与气泡
+  const effortLabel = current.reasoningEffort ? `· ${current.reasoningEffort} ` : '';
+  $('monitorDispatchMeta').textContent = `Gemini ${effortLabel}${formatMonitorFullTime(current.startedAt)}`;
+  $('monitorRoundPill').textContent = `第${current.round || 1}轮派单`;
+  renderInlineCodeText($('monitorTaskBubble'), current.taskText || current.taskPreview || '（未提供任务文本）');
+
+  // 执行器头部
+  $('monitorExecAvatar').replaceChildren(createExecutorSvg(execType));
+  $('monitorExecName').textContent = execLabel;
+  $('monitorModelText').textContent = current.provider ? `${current.provider}/${current.model}` : (current.model || 'auto');
+  const effortText = $('monitorEffortText');
+  effortText.hidden = !current.reasoningEffort;
+  if (current.reasoningEffort) effortText.textContent = `· ${current.reasoningEffort}`;
+  $('monitorFastBadge').hidden = !current.fastMode;
+  $('monitorIsoBadge').hidden = current.isolation !== 'git-copy';
+
+  const statusPill = $('monitorStatusPill');
+  statusPill.className = `monitor-status-pill ${tone}`;
+  $('monitorStatusText').textContent = MONITOR_STATUS_LABELS[current.status] || current.status;
+
+  // Token 汇总行（展开看详情）
+  const tokenRow = $('monitorTokenRow');
   if (current.usage) {
-    tokenGrid.hidden = false;
+    tokenRow.hidden = false;
+    const total = (Number(current.usage.inputTokens) || 0) + (Number(current.usage.outputTokens) || 0);
+    const cachePct = current.usage.cacheHitPercent ?? 0;
+    $('monitorTokenSummaryText').textContent = `本轮合计 · ${formatTokensCompact(total)} tokens · 缓存 ${cachePct}%`;
+    $('btnToggleTokens').setAttribute('aria-expanded', String(tokenDetailsExpanded));
+    $('monitorTokenDetails').hidden = !tokenDetailsExpanded;
     $('monitorInputTokens').textContent = Number(current.usage.inputTokens || 0).toLocaleString('zh-CN');
-    $('monitorCachedTokens').textContent =
-      `${Number(current.usage.cachedInputTokens || 0).toLocaleString('zh-CN')} (${current.usage.cacheHitPercent ?? 0}%)`;
+    $('monitorCachedTokens').textContent = `${Number(current.usage.cachedInputTokens || 0).toLocaleString('zh-CN')} (${cachePct}%)`;
     $('monitorOutputTokens').textContent = Number(current.usage.outputTokens || 0).toLocaleString('zh-CN');
   } else {
-    tokenGrid.hidden = true;
+    tokenRow.hidden = true;
   }
 
+  // 主执行卡片与进度条（完成后折叠仅展示干净单行胶囊，避免重复耗时和冗余粗进度条）
+  const execCard = $('monitorExecCard');
+  execCard.classList.toggle('is-done', !isRunning);
+  if (doneSuccess && !seenFinishedRuns.has(current.runId)) {
+    seenFinishedRuns.add(current.runId);
+    execCard.classList.add('just-finished');
+    setTimeout(() => execCard.classList.remove('just-finished'), 950);
+  }
+
+  const sticky = $('monitorExecSticky');
+  sticky.classList.toggle('is-sticky', autoFollowEnabled && isRunning);
+
+  const stageIcon = $('monitorStageIcon');
+  stageIcon.className = `monitor-stage-icon ${tone}${isRunning ? ' spinning' : ''}`;
+  stageIcon.textContent = isRunning ? '' : (tone === 'warn' ? '!' : tone === 'failed' ? '✕' : '✦');
+
   const cmds = current.commands || [];
-  $('monitorCmdCount').textContent = `${cmds.length} 条`;
+  const elapsedLabel = formatMonitorElapsed(current.elapsedMs);
+  if (isRunning) {
+    $('monitorStageText').textContent = `等待命令结果 · ${cmds.length} 条命令`;
+  } else if (tone === 'warn') {
+    $('monitorStageText').textContent = `已阻塞 · ${cmds.length} 条命令`;
+  } else if (tone === 'failed') {
+    $('monitorStageText').textContent = `${MONITOR_STATUS_LABELS[current.status] || '已结束'} · ${cmds.length} 条命令`;
+  } else {
+    $('monitorStageText').textContent = `已完成执行 · ${cmds.length} 条命令 ✓`;
+  }
+  $('monitorElapsed').textContent = elapsedLabel;
+
+  const pct = Math.max(0, Math.min(100, Number(current.progress) || 0));
+  const progressTrack = $('monitorMainBarTrack');
+  progressTrack.hidden = !isRunning;
+  const progressBar = $('monitorProgressBar');
+  progressBar.style.width = `${pct}%`;
+  progressBar.className = `monitor-main-bar-fill${tone === 'running' ? ' running' : tone === 'warn' ? ' warn' : tone === 'failed' ? ' failed' : ''}`;
+
+  // 折叠记忆：运行时默认展开，完成后默认折叠
+  const bodyExpanded = manualExecBodyExpanded.has(current.runId)
+    ? manualExecBodyExpanded.get(current.runId)
+    : isRunning;
+  $('btnToggleExecBody').setAttribute('aria-expanded', String(bodyExpanded));
+  $('monitorExecBody').hidden = !bodyExpanded;
+
+  // 中止本单（仅运行中 Codex 展示，带二次确认防误触）
+  const canAbortCodex = isRunning && execType === 'codex';
+  $('monitorAbortWrap').hidden = !canAbortCodex;
+  if (!canAbortCodex) abortConfirmOpen = false;
+  $('monitorAbortConfirm').hidden = !abortConfirmOpen;
+  $('btnAbortToggle').hidden = abortConfirmOpen;
+  $('btnCancelRun').disabled = current.status === 'cancelling' || cancellingRunId === current.runId;
+  $('btnCancelRun').textContent = current.status === 'cancelling' ? '中止中…' : '确认中止';
+
+  // 思考/步骤气泡
+  const thoughtsList = $('monitorThoughtsList');
+  const thoughts = current.thoughts || [];
+  thoughtsList.replaceChildren(...thoughts.map((t) => {
+    const bubble = document.createElement('div');
+    bubble.className = 'monitor-thought-bubble';
+    const icon = document.createElement('span');
+    icon.className = 'monitor-thought-icon';
+    icon.textContent = '💬';
+    const textSpan = document.createElement('span');
+    textSpan.textContent = t.text || '';
+    bubble.append(icon, textSpan);
+    return bubble;
+  }));
+
+  // 命令执行流（语法高亮 + 通过 / 等待结果读秒）
   const cmdList = $('monitorCommandList');
   if (!cmds.length) {
     cmdList.innerHTML = '<div class="monitor-empty">暂无命令执行记录</div>';
   } else {
+    const now = Date.now();
     cmdList.replaceChildren(...cmds.map((cmd) => {
       const row = document.createElement('div');
       row.className = 'monitor-cmd-item';
-      const code = document.createElement('span');
-      code.className = 'monitor-cmd-text';
-      code.textContent = cmd.command || '（命令执行）';
+      const left = document.createElement('div');
+      left.className = 'monitor-cmd-left';
+      const prefix = document.createElement('span');
+      prefix.className = 'monitor-cmd-prefix';
+      prefix.textContent = '$ 已调用';
+      const codeBox = document.createElement('code');
+      codeBox.className = 'monitor-cmd-code';
+      appendHighlightedCommand(codeBox, cmd.command || '（命令执行）');
+      left.append(prefix, codeBox);
+
       const pill = document.createElement('span');
-      pill.className = 'meta-pill';
-      pill.textContent = cmd.status === 'in_progress'
-        ? '运行中'
-        : (cmd.exitCode != null ? `exit ${cmd.exitCode}` : (cmd.status || '完成'));
-      row.append(code, pill);
+      const cmdRunning = cmd.status === 'in_progress';
+      const cmdCancelled = cmd.status === 'cancelled';
+      const cmdFailed = !cmdRunning && !cmdCancelled && cmd.exitCode != null && cmd.exitCode !== 0;
+      pill.className = `monitor-cmd-pill ${cmdRunning ? 'wait' : cmdCancelled ? 'wait' : cmdFailed ? 'fail' : 'pass'}`;
+      if (cmdRunning) {
+        const cmdSec = cmd.startedAt ? Math.max(0, Math.floor((now - cmd.startedAt) / 1000)) : 0;
+        pill.textContent = `等待结果 ${cmdSec}秒`;
+        pill.dataset.cmdStartedAt = String(cmd.startedAt || now);
+      } else if (cmdCancelled) {
+        pill.textContent = '已中止';
+      } else if (cmdFailed) {
+        pill.textContent = `退出 ${cmd.exitCode}`;
+      } else {
+        const durSec = cmd.startedAt && cmd.finishedAt ? Math.max(0, Math.floor((cmd.finishedAt - cmd.startedAt) / 1000)) : 0;
+        pill.textContent = `通过 · ${durSec}秒`;
+      }
+      row.append(left, pill);
       return row;
     }));
+    if (autoFollowEnabled && isRunning) {
+      cmdList.scrollTop = cmdList.scrollHeight;
+    }
   }
 
-  const files = current.fileChanges || [];
-  $('monitorFileCount').textContent = `${files.length} 个文件`;
-  const fileList = $('monitorFileList');
-  if (!files.length) {
-    fileList.innerHTML = '<div class="monitor-empty">暂无文件变更记录</div>';
+  // 底部阶段子进度条 & 三点动态提示
+  $('monitorSubbarTrack').hidden = !isRunning;
+  $('monitorSubbarFill').style.width = `${pct}%`;
+  $('monitorLiveHint').hidden = !isRunning;
+  $('monitorLiveHintText').textContent = `${execLabel} 正在整理执行结果...`;
+
+  // 文件变更与红绿 Diff 子卡片
+  const diffSections = parseDiffSections(current.diff, current.fileChanges);
+  const diffContainer = $('monitorDiffFilesList');
+  if (!diffSections.length) {
+    diffContainer.hidden = true;
+    diffContainer.replaceChildren();
   } else {
-    fileList.replaceChildren(...files.map((fc) => {
-      const row = document.createElement('div');
-      row.className = 'monitor-file-item';
-      const pathSpan = document.createElement('span');
-      pathSpan.className = 'monitor-file-path';
-      pathSpan.textContent = fc.file;
-      const kindSpan = document.createElement('span');
-      kindSpan.className = 'meta-pill';
-      kindSpan.textContent = fc.kind || 'update';
-      row.append(pathSpan, kindSpan);
-      return row;
+    diffContainer.hidden = false;
+    diffContainer.replaceChildren(...diffSections.map((sec) => {
+      const card = document.createElement('article');
+      card.className = 'monitor-file-card';
+      const head = document.createElement('div');
+      head.className = 'monitor-file-head';
+      const left = document.createElement('div');
+      left.className = 'monitor-file-left';
+      const badge = document.createElement('span');
+      badge.className = `monitor-file-kind ${sec.kind}`;
+      badge.textContent = sec.kind === 'add' ? '新增' : sec.kind === 'del' ? '删除' : '修改';
+      const pathEl = document.createElement('span');
+      pathEl.className = 'monitor-file-path';
+      pathEl.textContent = sec.file;
+      left.append(badge, pathEl);
+
+      head.appendChild(left);
+      const diffKey = `${current.runId}:${sec.file}`;
+      const hasLines = sec.diffLines.length > 0;
+      const isOpen = hasLines && (expandedDiffFiles.has(diffKey) || diffSections.length === 1);
+      if (hasLines) {
+        const toggleBtn = document.createElement('button');
+        toggleBtn.type = 'button';
+        toggleBtn.className = 'monitor-diff-toggle';
+        toggleBtn.textContent = isOpen ? '收起变更 ▴' : '查看变更 ▾';
+        toggleBtn.addEventListener('click', () => {
+          if (expandedDiffFiles.has(diffKey)) expandedDiffFiles.delete(diffKey);
+          else expandedDiffFiles.add(diffKey);
+          renderMonitor(monitorSnapshot);
+        });
+        head.appendChild(toggleBtn);
+      }
+
+      card.appendChild(head);
+      if (hasLines) {
+        const pre = document.createElement('pre');
+        pre.className = 'monitor-diff-box';
+        pre.hidden = !isOpen;
+        const frag = document.createDocumentFragment();
+        for (const line of sec.diffLines) {
+          const lineEl = document.createElement('span');
+          let cls = 'diff-line';
+          if (line.startsWith('+')) cls += ' add';
+          else if (line.startsWith('-')) cls += ' del';
+          else if (line.startsWith('@@')) cls += ' hunk';
+          lineEl.className = cls;
+          lineEl.textContent = line;
+          frag.appendChild(lineEl);
+        }
+        pre.replaceChildren(frag);
+        card.appendChild(pre);
+      }
+      return card;
     }));
   }
 
-  const diffBtn = $('btnToggleDiff');
-  const hasDiff = Boolean(current.diff);
-  diffBtn.hidden = !hasDiff;
-  diffBtn.textContent = diffExpanded ? '收起 Diff' : '展开 Diff';
-  renderDiffLines(current.diff);
-
+  // 总结卡片（左侧状态对应竖线 + 行内代码微胶囊）
   const summarySec = $('monitorSummarySection');
   if (current.summary) {
     summarySec.hidden = false;
-    $('monitorSummaryText').textContent = current.summary;
+    summarySec.className = `monitor-summary-card ${tone}`;
+    renderInlineCodeText($('monitorSummaryText'), current.summary);
+    $('monitorWorkspaceFoot').textContent = current.workspace || '';
     const exitBadge = $('monitorExitBadge');
     exitBadge.hidden = current.exitCode == null;
     if (current.exitCode != null) exitBadge.textContent = `exit ${current.exitCode}`;
   } else {
     summarySec.hidden = true;
   }
+}
 
-  const histList = $('monitorHistoryList');
-  histList.replaceChildren(...runs.map((item) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `monitor-history-item${item.runId === current.runId ? ' active' : ''}`;
-    const title = document.createElement('span');
-    title.className = 'monitor-history-title';
-    const label = item.executor === 'dsh' ? 'DSH' : 'Codex';
-    title.textContent = `[${label}] ${item.taskPreview || item.workspace}`;
-    const status = document.createElement('span');
-    status.className = 'meta-pill';
-    status.textContent = `${MONITOR_STATUS_LABELS[item.status] || item.status} · ${formatElapsed(item.elapsedMs)}`;
-    btn.append(title, status);
-    btn.addEventListener('click', () => {
-      selectedRunId = item.runId;
-      diffExpanded = false;
-      renderMonitor(monitorSnapshot);
-    });
-    return btn;
-  }));
+function tickMonitorClocks() {
+  const activeRun = monitorSnapshot.runs?.find((r) => r.runId === selectedRunId && isRunActive(r.status));
+  if (!activeRun) return;
+  const delta = Date.now() - lastSnapshotAt;
+  $('monitorElapsed').textContent = formatMonitorElapsed((activeRun.elapsedMs || 0) + delta);
+  for (const pill of $('monitorCommandList').querySelectorAll('[data-cmd-started-at]')) {
+    const startedAt = Number(pill.dataset.cmdStartedAt);
+    if (startedAt) {
+      pill.textContent = `等待结果 ${Math.max(0, Math.floor((Date.now() - startedAt) / 1000))}秒`;
+    }
+  }
 }
 
 function startMonitorPolling() {
   if (monitorPollTimer) return;
   monitorPollTimer = setInterval(() => {
+    tickMonitorClocks();
     void fetchMonitorRuns();
   }, 1000);
 }
@@ -927,6 +1350,7 @@ async function fetchMonitorRuns() {
 async function cancelActiveRun(runId) {
   if (!runId || cancellingRunId) return;
   cancellingRunId = runId;
+  abortConfirmOpen = false;
   try {
     const res = await callTool('desk_cancel_run', { runId });
     if (res) renderMonitor(res);
@@ -1075,7 +1499,10 @@ agentTabs.forEach((tab, index) => {
   tab.addEventListener('click', () => {
     userPickedAgentTab = true;
     selectAgentTab(tab);
-    if (tab === $('monitorTab')) void fetchMonitorRuns();
+    if (tab === $('monitorTab')) {
+      if (autoFollowEnabled) userPinnedRunId = null;
+      void fetchMonitorRuns();
+    }
   });
   tab.addEventListener('keydown', (event) => {
     let target;
@@ -1089,20 +1516,84 @@ agentTabs.forEach((tab, index) => {
     userPickedAgentTab = true;
     selectAgentTab(target);
     target.focus();
-    if (target === $('monitorTab')) void fetchMonitorRuns();
+    if (target === $('monitorTab')) {
+      if (autoFollowEnabled) userPinnedRunId = null;
+      void fetchMonitorRuns();
+    }
   });
+});
+
+$('btnNextCodex').addEventListener('click', () => {
+  nextExecutorChoice = 'codex';
+  renderNextExecutorControls();
+  renderSwitchBanner(monitorSnapshot.runs?.find((r) => r.runId === selectedRunId));
+  showToast('下一单已切换为 Codex');
+});
+
+$('btnNextDsh').addEventListener('click', () => {
+  nextExecutorChoice = 'dsh';
+  renderNextExecutorControls();
+  renderSwitchBanner(monitorSnapshot.runs?.find((r) => r.runId === selectedRunId));
+  showToast('下一单已切换为 DSH（当前运行中任务不打断）');
+});
+
+$('btnMonitorFast').addEventListener('click', () => {
+  if (!state || (state.provider || 'openai') !== 'openai') return;
+  const fastMode = !state.fastMode;
+  updateSettings({ fastMode }, fastMode ? 'Codex Fast 加速已开启' : '已恢复标准速度');
+});
+
+$('btnAutoFollow').addEventListener('click', () => {
+  autoFollowEnabled = !autoFollowEnabled;
+  if (autoFollowEnabled) userPinnedRunId = null;
+  const btn = $('btnAutoFollow');
+  btn.classList.toggle('active', autoFollowEnabled);
+  btn.setAttribute('aria-pressed', String(autoFollowEnabled));
+  renderMonitor(monitorSnapshot);
+});
+
+$('btnToggleMobileHistory').addEventListener('click', () => {
+  mobileHistoryOpen = !mobileHistoryOpen;
+  $('monitorSidebar').classList.toggle('is-open', mobileHistoryOpen);
+  $('btnToggleMobileHistory').setAttribute('aria-expanded', String(mobileHistoryOpen));
+});
+
+$('monitorSearchInput').addEventListener('input', (event) => {
+  monitorSearchQuery = event.target.value || '';
+  renderHistoryTree(monitorSnapshot.runs || [], selectedRunId);
+});
+
+$('btnToggleTokens').addEventListener('click', () => {
+  tokenDetailsExpanded = !tokenDetailsExpanded;
+  renderMonitor(monitorSnapshot);
+});
+
+$('btnToggleExecBody').addEventListener('click', () => {
+  if (!selectedRunId) return;
+  const cur = monitorSnapshot.runs?.find((r) => r.runId === selectedRunId);
+  const currentState = manualExecBodyExpanded.has(selectedRunId)
+    ? manualExecBodyExpanded.get(selectedRunId)
+    : isRunActive(cur?.status);
+  manualExecBodyExpanded.set(selectedRunId, !currentState);
+  renderMonitor(monitorSnapshot);
+});
+
+$('btnAbortToggle').addEventListener('click', () => {
+  abortConfirmOpen = true;
+  renderMonitor(monitorSnapshot);
+});
+
+$('btnAbortNo').addEventListener('click', () => {
+  abortConfirmOpen = false;
+  renderMonitor(monitorSnapshot);
 });
 
 $('btnCancelRun').addEventListener('click', () => {
   if (selectedRunId) void cancelActiveRun(selectedRunId);
 });
 
-$('btnToggleDiff').addEventListener('click', () => {
-  diffExpanded = !diffExpanded;
-  renderMonitor(monitorSnapshot);
-});
-
 $('btnRefreshRuns').addEventListener('click', () => {
+  if (autoFollowEnabled) userPinnedRunId = null;
   void fetchMonitorRuns();
 });
 
