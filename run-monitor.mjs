@@ -123,8 +123,7 @@ export function createRunMonitor(dataDir) {
   }
 
   return {
-    startRun({ executor, workspace, mode, isolation, provider, model, reasoningEffort, fastMode, taskPreview, taskText, cancel }) {
-      const runId = randomUUID();
+    startRun({ runId = randomUUID(), executor, workspace, mode, isolation, provider, model, reasoningEffort, fastMode, taskPreview, taskText, cancel }) {
       const now = Date.now();
       if (typeof cancel === 'function') {
         activeCancels.set(runId, cancel);

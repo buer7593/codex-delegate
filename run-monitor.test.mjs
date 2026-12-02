@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -127,9 +127,23 @@ test('run monitor auto-settles orphan running tasks on reload', () => {
 });
 
 async function fakeCodexWithUsage() {
-  const { writeFileSync } = await import('node:fs');
+  const { existsSync, writeFileSync } = await import('node:fs');
+  const { setTimeout: delay } = await import('node:timers/promises');
   const args = process.argv.slice(2);
-  for await (const _chunk of process.stdin) { /* 消费提示词 */ }
+  const dshOutput = args.indexOf('-OutputFile');
+  if (dshOutput < 0) {
+    for await (const _chunk of process.stdin) { /* 消费提示词 */ }
+  }
+  const gate = process.env.FAKE_WORK_GATE;
+  const deadline = Date.now() + 10000;
+  while (gate && !existsSync(gate)) {
+    if (Date.now() >= deadline) throw new Error('测试未释放模拟作业');
+    await delay(20);
+  }
+  if (dshOutput >= 0) {
+    writeFileSync(args[dshOutput + 1], 'DSH 模拟作业完成');
+    return;
+  }
   console.log(JSON.stringify({ type: 'thread.started', thread_id: '018f0144-068a-7e6a-b547-64817f7101a6' }));
   console.log(JSON.stringify({
     type: 'item.started',
@@ -158,7 +172,7 @@ async function interceptCodex(worker) {
   const { syncBuiltinESMExports } = await import('node:module');
   const spawn = childProcess.spawn;
   childProcess.spawn = (engine, args, options) => {
-    if (![process.env.CODEX_DELEGATE_EXE, process.env.CODEX_DELEGATE_NATIVE_EXE].includes(engine)) {
+    if (engine !== 'powershell.exe' && ![process.env.CODEX_DELEGATE_EXE, process.env.CODEX_DELEGATE_NATIVE_EXE].includes(engine)) {
       return spawn(engine, args, options);
     }
     return spawn(process.execPath, ['--input-type=module', '-e', worker, '--', ...args], options);
@@ -166,7 +180,7 @@ async function interceptCodex(worker) {
   syncBuiltinESMExports();
 }
 
-test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usage', async (t) => {
+async function monitorFixture(t, settings = {}) {
   const root = mkdtempSync(path.join(tmpdir(), 'run-monitor-mcp-'));
   const workspace = path.join(root, 'proj');
   const dataDir = path.join(root, 'data');
@@ -186,6 +200,8 @@ test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usag
       CODEX_DELEGATE_ROOTS: JSON.stringify([root]),
       CODEX_DELEGATE_EXE: process.execPath,
       CODEX_DELEGATE_NATIVE_EXE: process.execPath,
+      ...settings.env,
+      ...(settings.gated ? { FAKE_WORK_GATE: path.join(root, 'finish-work') } : {}),
     },
   });
 
@@ -196,6 +212,11 @@ test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usag
   });
 
   await client.connect(transport);
+  return { client, workspace, dataDir, release: () => writeFileSync(path.join(root, 'finish-work'), '') };
+}
+
+test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usage', async (t) => {
+  const { client, workspace } = await monitorFixture(t);
   const tools = (await client.listTools()).tools.map((item) => item.name);
   assert.ok(tools.includes('desk_get_runs'));
   assert.ok(tools.includes('desk_cancel_run'));
@@ -226,4 +247,73 @@ test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usag
   });
   assert.equal(cancelDone.isError, true);
   assert.equal(cancelDone.structuredContent.ok, false);
+});
+
+
+test('Codex continues across timed-out and cancelled waits, keeping its lock until the session receipt is saved', async (t) => {
+  const { client, workspace, dataDir, release } = await monitorFixture(t, {
+    gated: true, env: { CODEX_DELEGATE_DETACH_AFTER_SECONDS: '1' },
+  });
+  const task = { workspace, task: '模拟长任务', conversationId: 'd2d345c3-eb66-458a-ac98-3cafcf4e628b', sessionKey: 'long' };
+  const call = (name, args, options) => client.callTool({ name, arguments: args }, undefined, options);
+  const started = await call('delegate', task, { timeout: 5000 });
+  assert.equal(started.isError, false);
+  assert.equal(started.structuredContent.status, 'running_in_background');
+  const { runId } = started.structuredContent;
+  const progress = await call('wait_for_job', { runId, waitSeconds: 1 });
+  assert.equal(progress.structuredContent.status, 'running_in_background');
+  await assert.rejects(call('wait_for_job', { runId }, { signal: AbortSignal.timeout(100) }));
+  const runs = await call('desk_get_runs', {});
+  assert.equal(runs.structuredContent.runs[0].runId, runId);
+  assert.equal(runs.structuredContent.runs[0].status, 'running');
+  assert.equal((await call('delegate', task)).structuredContent.status, 'busy');
+  assert.equal(existsSync(path.join(dataDir, 'task-sessions')), false);
+  release();
+  const done = await call('wait_for_job', { runId, waitSeconds: 5 });
+  assert.equal(done.structuredContent.status, 'reported_done');
+  assert.equal(done.structuredContent.session.indexUpdated, true);
+  assert.equal(done.structuredContent.usage.cachedInputTokens, 1500);
+  assert.deepEqual((await call('wait_for_job', { runId, waitSeconds: 0 })).structuredContent, done.structuredContent);
+  assert.equal((await call('delegate', { ...task, task: undefined, sessionAction: 'finish' })).structuredContent.status, 'finished');
+});
+
+test('DSH accepts immediate background dispatch and can be explicitly stopped', async (t) => {
+  const { client, workspace } = await monitorFixture(t, { gated: true });
+  const call = (name, args) => client.callTool({ name, arguments: args });
+  const { structuredContent } = await call('delegate_dsh', { workspace, task: '模拟后台 DSH 长任务', background: true });
+  assert.equal(structuredContent.status, 'running_in_background');
+  const { runId } = structuredContent;
+  const waited = await call('wait_for_job', { runId, waitSeconds: 1 });
+  assert.equal(waited.structuredContent.status, 'running_in_background');
+  assert.equal((await call('cancel_job', { runId })).structuredContent.status, 'cancelling');
+  const done = await call('wait_for_job', { runId, waitSeconds: 5 });
+  assert.equal(done.structuredContent.status, 'cancelled');
+  assert.equal((await call('desk_get_runs', {})).structuredContent.activeCount, 0);
+});
+
+test('cancelling the initial Codex request stops the task before background handoff', async (t) => {
+  const { client, workspace } = await monitorFixture(t, { gated: true });
+  const call = (name, args, options) => client.callTool({ name, arguments: args }, undefined, options);
+  const controller = new AbortController();
+  const cancelled = assert.rejects(call('delegate', { workspace, task: '模拟首次请求取消' }, { signal: controller.signal }));
+  try {
+    // 并发 MCP 请求可能先返回查询结果，等模拟作业登记后再取消。
+    const deadline = Date.now() + 3000;
+    let running;
+    do {
+      const { structuredContent } = await call('desk_get_runs', {});
+      running = structuredContent.runs.find(run => run.status === 'running');
+      if (!running) await new Promise(resolve => setTimeout(resolve, 20));
+    } while (!running && Date.now() < deadline);
+    assert.ok(running);
+    const { runId } = running;
+    controller.abort();
+    await cancelled;
+    const done = await call('wait_for_job', { runId, waitSeconds: 5 });
+    assert.equal(done.structuredContent.status, 'cancelled');
+    assert.equal((await call('desk_get_runs', {})).structuredContent.activeCount, 0);
+  } finally {
+    controller.abort();
+    await cancelled;
+  }
 });

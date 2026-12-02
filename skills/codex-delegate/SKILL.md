@@ -10,6 +10,8 @@ description: 在 Antigravity 中执行“交给 Codex”“一键派活”或 /c
 3. **Gemini 独立核对关键差异与必要测试。** 对照任务单检查实际改动、保护用户已有内容，复跑能证明关键验收条件的测试。只在发现差异、测试失败或证据缺失时扩大阅读和验证范围。需要返工时，给 Codex 补充具体差异和失败证据。工具错误、超时或取消时，先检查已有写入，再决定是否重派。
 4. 回报完成内容、独立验证证据和剩余限制。批准范围外的提交、推送、部署或账号操作继续由用户决定。
 
+预计耗时较长的任务可传 `background: true`。`delegate` 或 `delegate_dsh` 返回 `status: running_in_background` 时，使用同一个 `runId` 调用 `wait_for_job`，循环等待最终回执后再验收。等待请求中断时可用原编号继续查询。用户要求停止执行时调用 `cancel_job`，并等待终态。若只返回 `history_only`，先核对历史摘要和实际改动再决定是否重派。
+
 只有明确需要继续同一任务时，才在首次派活同时传入当前 Antigravity Gemini 对话的 `conversationId` 和 `sessionKey`。两者齐全时，省略 `sessionAction` 即按 `start` 处理。`conversationId` 使用 UUID，大小写等价。可从当前 Antigravity 会话的 shell 读取 `ANTIGRAVITY_CONVERSATION_ID`，由 Gemini 在 MCP 调用中显式传入。这个 ID 只用于划分任务命名空间。共享 stdio worker 的环境和 MCP transport session ID 都不能用作对话 ID。
 
 `sessionKey` 使用 1–64 位 ASCII 字母、数字、下划线或连字符。同一对话内的不同任务使用不同 key，不同对话可以使用同名 key。独立任务默认省略三个续聊参数，沿用 `--ephemeral`。独立派活、`start` 和 `resume` 都须提供非空 `task`。
