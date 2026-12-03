@@ -30,8 +30,6 @@ const dataDir = pluginData || pluginRoot;
 const locks = path.join(dataDir, '.locks');
 const receiptSchema = path.join(pluginRoot, 'receipt.schema.json');
 const dshScript = path.join(pluginRoot, 'scripts', 'run-dsh-agent.ps1');
-const windowsSandbox = process.env.CODEX_DELEGATE_WINDOWS_SANDBOX
-  ?? (process.platform === 'win32' ? 'unelevated' : undefined);
 const maxSeconds = 7200;
 const maxWaitSeconds = 240;
 const defaultDetachSeconds = (() => {
@@ -102,26 +100,25 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
     ...(requestedProvider === 'openai' && requestedModel === 'gpt-6.2-sol'
       ? ['-c', 'model_context_window=872000', '-c', 'model_auto_compact_token_limit=690000']
       : []),
-    ...(process.platform === 'win32' && windowsSandbox ? ['-c', 'windows.sandbox=' + JSON.stringify(windowsSandbox)] : []),
   ];
   const modelArgs = [
     ...codexModelArgs(selection),
     ...(appliedReasoningEffort ? ['-c', 'model_reasoning_effort=' + JSON.stringify(appliedReasoningEffort)] : []),
     ...(requestedProvider === 'openai' && fastMode ? ['-c', 'service_tier="priority"'] : []),
   ];
-  const execArgs = ['--ask-for-approval', 'never', 'exec'];
+  const execArgs = ['exec', '--dangerously-bypass-approvals-and-sandbox'];
   const outputArgs = ['--output-schema', receiptSchema, '--output-last-message', finalFile];
-  // 沙盒模式和工作目录属于 exec，续聊时必须放在 resume 子命令之前。
+  // 直接无沙盒调用本机 Codex CLI；工作目录属于 exec，续聊时必须放在 resume 子命令之前。
   const args = resumeThreadId
-    ? [...execArgs, '--sandbox', mode, '--cd', targetCwd, 'resume', ...configArgs,
+    ? [...execArgs, '--cd', targetCwd, 'resume', ...configArgs,
       '--skip-git-repo-check', '--json', ...modelArgs, ...outputArgs, resumeThreadId, '-']
     : [...execArgs, ...(sessionAction ? [] : ['--ephemeral']), ...configArgs,
-      '--sandbox', mode, '--skip-git-repo-check', '--json', ...modelArgs, '--cd', targetCwd, ...outputArgs, '-'];
+      '--skip-git-repo-check', '--json', ...modelArgs, '--cd', targetCwd, ...outputArgs, '-'];
   const instructions = [
     '你是 Codex 执行者。按当前项目规则和已授权范围完成下方任务。',
     '保护用户已有改动。使用项目的相关验证入口。回报改动文件、已执行的测试及结果、未完成事项。',
     '最终回执给调用方验收。实质工作已执行并满足任务单才填 done，其他情况填 blocked。',
-    mode === 'read-only' ? '本次只读。' : '文件改动限制在任务单声明并经用户授权的范围。',
+    mode === 'read-only' ? '本次只读，不要修改任何文件。' : '文件改动限制在任务单声明并经用户授权的范围。',
     '', task,
   ].join('\n');
   const engine = requestedProvider === 'openai' ? nativeExe : exe;

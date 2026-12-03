@@ -5,7 +5,7 @@
 ## 功能
 
 - **Codex 派活**支持 ChatGPT 账号和本地 Magpie 路由，返回结构化结果、文件变动事件、命令退出状态与单次 Token / 缓存命中统计。
-- **工作区边界**使用项目目录白名单、工作区互斥锁和 Codex 沙盒。默认只读，写入需要显式授权；高风险写入支持可选 `isolation: git-copy`（带着未提交改动开启 Git 独立工作副本，验收后通过 `manage_isolated_copy` 合回或丢弃）。
+- **工作区边界**使用项目目录白名单与工作区互斥锁，并以 `--dangerously-bypass-approvals-and-sandbox` 直接无沙盒调用本机 Codex CLI。仍保留默认只读提示约束，写入需要显式授权；高风险写入支持可选 `isolation: git-copy`（带着未提交改动开启 Git 独立工作副本，验收后通过 `manage_isolated_copy` 合回或丢弃）。
 - **同任务续聊**按工作区、Antigravity 对话 ID 和任务编号归组。同一对话可以管理多个任务，续聊入口持续有效直到显式结束，并支持通过 `allowModeUpgrade: true` 显式完成同单只读转写入。
 - **派活控制台与实时监控**展示 Codex 额度、DeepSeek 本地用量与余额，并提供「实时监控」标签页（执行进度、直播命令流、文件变更与折叠红绿 Diff、单次 Token 与缓存命中率、一键中止任务），支持主题、自定义横幅以及适用模型的极速模式。
 - **Codex 实时监控入口**可从左侧「插件」打开全页，也可从会话右侧「插件」打开分屏。独立页与控制台共享派单记录，顶部吸附状态和进度，支持从任一面板中止同一任务。
@@ -33,7 +33,6 @@ npm run build:ui
 | `CODEX_DELEGATE_EXE` | Codex 或 Magpie 路由版 CLI 的实际可执行文件路径，留空时从 `PATH` 找 `codex`。 |
 | `CODEX_DELEGATE_NATIVE_EXE` | 使用 ChatGPT 账号时可选的原生 Codex 可执行文件路径。 |
 | `CODEX_HOME` | 可选的 Codex 配置与会话目录，使用本机实际路径。 |
-| `CODEX_DELEGATE_WINDOWS_SANDBOX` | Windows 下自定义的 Codex 沙盒配置；未设置时在 Windows 默认使用 `unelevated`（避免桌面 `elevated` 沙盒在非交互 MCP 下拦截命令），设为空字符串则沿用 CLI 默认行为。 |
 | `DSH_HOME`、`DSH_CLI_PATH` | 可选的 DSH 数据目录与 CLI 路径。 |
 
 在 Antigravity 的「自定义 → 已安装」确认插件已启用。修改 MCP 配置或更新工具接口后，到「MCP Servers」重启 `codex-delegate_worker`。从侧栏打开「派活控制台」可以选择提供方、模型和推理强度。
