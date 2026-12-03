@@ -124,14 +124,15 @@ test('default dispatch keeps the ephemeral invocation and receipt shape', async 
   const [{ engine, args, cwd }] = f.calls();
   assert.equal(engine, process.execPath);
   assert.equal(cwd, f.workspace);
-  const windowsSandbox = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
   assert.deepEqual(args, [
-    '--ask-for-approval', 'never', 'exec', '--ephemeral', '--ignore-user-config', '-c', 'model_provider="openai"',
+    'exec', '--dangerously-bypass-approvals-and-sandbox', '--ephemeral', '--ignore-user-config', '-c', 'model_provider="openai"',
     '-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000',
-    ...windowsSandbox, '--sandbox', 'read-only', '--skip-git-repo-check', '--json', '--cd', f.workspace,
+    '--skip-git-repo-check', '--json', '--cd', f.workspace,
     '--output-schema', path.join(path.dirname(delegatePath), 'receipt.schema.json'),
     '--output-last-message', args.at(-2), '-',
   ]);
+  assert.ok(!args.includes('--sandbox'));
+  assert.ok(!args.some(arg => arg.startsWith('windows.sandbox=')));
   assert.equal(path.basename(args.at(-2)), 'summary.txt');
   assert.deepEqual(f.entries(), []);
 });
@@ -168,15 +169,16 @@ test('blocked work resumes the exact thread years later with a case-normalized c
   assert.ok(!startCall.args.includes('--ephemeral') && !startCall.args.includes('resume'));
   assert.equal(resumeCall.engine, process.execPath);
   const args = resumeCall.args;
-  const windowsSandbox = process.platform === 'win32' ? ['-c', 'windows.sandbox="unelevated"'] : [];
   assert.deepEqual(args, [
-    '--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write', '--cd', realpathSync(workspace), 'resume',
+    'exec', '--dangerously-bypass-approvals-and-sandbox', '--cd', realpathSync(workspace), 'resume',
     '--ignore-user-config', '-c', 'model_provider="openai"',
-    '-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000', ...windowsSandbox,
+    '-c', 'model_context_window=800000', '-c', 'model_auto_compact_token_limit=690000',
     '--skip-git-repo-check', '--json', '--model', 'gpt-test', '-c', 'service_tier="priority"',
     '--output-schema', path.join(path.dirname(delegatePath), 'receipt.schema.json'),
     '--output-last-message', args.at(-3), threadId, '-',
   ]);
+  assert.ok(!args.includes('--sandbox'));
+  assert.ok(!args.some(arg => arg.startsWith('windows.sandbox=')));
 });
 
 test('dispatch requires paired session parameters, a UUID, and nonempty task text', async t => {
@@ -316,7 +318,7 @@ test('finish is local, locked, idempotent and closes only the specified task', a
   assert.equal((await f.call({ ...session, sessionKey: 'replacement' })).session.indexUpdated, true);
 });
 
-test('routed resume keeps the routed worker, sandbox, isolation flags and selected reasoning effort', async t => {
+test('routed resume keeps the routed worker, direct bypass flag, isolation flags and selected reasoning effort', async t => {
   const f = await fixture(t);
   f.settings({ provider: 'magpie', model: 'relay/gpt-test', effort: 'auto', fastMode: true });
   assert.equal((await f.call({ ...session, reasoningEffort: 'high' })).session.indexUpdated, true);
@@ -326,7 +328,9 @@ test('routed resume keeps the routed worker, sandbox, isolation flags and select
   assert.equal(output.fastMode, false);
   const { engine, args } = f.calls().at(-1);
   assert.equal(engine, 'fake-routed-codex');
-  assert.deepEqual(args.slice(2, 8), ['exec', '--sandbox', 'read-only', '--cd', f.workspace, 'resume']);
+  assert.deepEqual(args.slice(0, 5), ['exec', '--dangerously-bypass-approvals-and-sandbox', '--cd', f.workspace, 'resume']);
+  assert.ok(!args.includes('--sandbox'));
+  assert.ok(!args.some(arg => arg.startsWith('windows.sandbox=')));
   assert.deepEqual(args.filter((_, index) => args[index - 1] === '--disable'), ['apps', 'plugins', 'hooks']);
   for (const option of ['model_provider="magpie"', 'model_context_window=800000', 'model_auto_compact_token_limit=690000',
     'mcp_servers.synthetic.enabled=false', 'model_reasoning_effort="high"']) {
@@ -405,7 +409,10 @@ test('explicit allowModeUpgrade promotes read-only session to workspace-write wi
   assert.equal(upgraded.status, 'reported_done');
   assert.equal(upgraded.session.indexUpdated, true);
   assert.equal(upgraded.session.modeUpgraded, true);
-  assert.deepEqual(f.calls().at(-1).args.slice(0, 6), ['--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write', '--cd']);
+  const upgradedArgs = f.calls().at(-1).args;
+  assert.deepEqual(upgradedArgs.slice(0, 3), ['exec', '--dangerously-bypass-approvals-and-sandbox', '--cd']);
+  assert.ok(!upgradedArgs.includes('--sandbox'));
+  assert.ok(!upgradedArgs.some(arg => arg.startsWith('windows.sandbox=')));
   assert.equal(f.calls().at(-1).args.at(-2), threadId);
   assert.equal(JSON.parse(readFileSync(recordPath, 'utf8')).mode, 'workspace-write');
 
