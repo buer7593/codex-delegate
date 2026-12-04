@@ -37,6 +37,18 @@ const defaultDetachSeconds = (() => {
   return Number.isFinite(raw) && raw >= 1 && raw <= maxWaitSeconds ? raw : maxWaitSeconds;
 })();
 const maxRetainedJobs = 20;
+const exitGraceMs = (() => {
+  const raw = Number(process.env.CODEX_DELEGATE_EXIT_GRACE_MS);
+  return Number.isFinite(raw) && raw >= 20 && raw <= 60000 ? raw : 1500;
+})();
+const postTurnGraceMs = (() => {
+  const raw = Number(process.env.CODEX_DELEGATE_POST_TURN_GRACE_MS);
+  return Number.isFinite(raw) && raw >= 50 && raw <= 300000 ? raw : 15000;
+})();
+const staleEmptyLockMs = (() => {
+  const raw = Number(process.env.CODEX_DELEGATE_STALE_LOCK_MS);
+  return Number.isFinite(raw) && raw >= 0 && raw <= 3600000 ? raw : 10000;
+})();
 const codePattern = /^[a-zA-Z0-9_]+$/;
 
 function result(data, isError = false) {
@@ -65,25 +77,57 @@ function resolveWorkspace(input) {
   return workspace;
 }
 
-// 对同一项目工作区加互斥文件锁，避免多路写入派活或回写操作并发冲突。
+function isProcessAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ESRCH';
+  }
+}
+
+function isStaleLock(lock) {
+  try {
+    const raw = readFileSync(lock, 'utf8').trim();
+    if (!raw) {
+      const st = statSync(lock);
+      return Date.now() - st.mtimeMs >= staleEmptyLockMs;
+    }
+    const meta = JSON.parse(raw);
+    if (Number.isInteger(meta?.pid)) return !isProcessAlive(meta.pid);
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+// 对同一项目工作区加互斥文件锁，避免多路写入派活或回写操作并发冲突；支持死锁自动回收。
 async function withWorkspaceLock(workspace, handler) {
   mkdirSync(locks, { recursive: true });
   const identity = process.platform === 'win32' ? workspace.toLowerCase() : workspace;
   const workspaceId = createHash('sha256').update(identity).digest('hex');
   const lock = path.join(locks, workspaceId + '.lock');
   let descriptor;
-  try {
-    descriptor = openSync(lock, 'wx');
-  } catch (error) {
-    if (error.code === 'EEXIST') {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      descriptor = openSync(lock, 'wx');
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (attempt === 0 && isStaleLock(lock)) {
+        try { unlinkSync(lock); continue; } catch {}
+      }
       return { busy: true, workspace };
     }
-    throw error;
   }
   try {
+    try {
+      writeFileSync(descriptor, JSON.stringify({ pid: process.pid, startedAt: Date.now(), workspace }));
+    } catch {}
     return { busy: false, value: await handler(workspaceId) };
   } finally {
-    closeSync(descriptor);
+    try { closeSync(descriptor); } catch {}
     try { unlinkSync(lock); } catch {}
   }
 }
@@ -131,16 +175,14 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
   let turn = null;
   let turnUsage = null;
   let failureCode = null;
+  let settled = false;
+  let postTurnKilled = false;
+  let exitGraceTimer;
+  let postTurnTimer;
   const changes = new Map();
   const commands = [];
   const lines = createInterface({ input: worker.stdout });
 
-  const stop = reason => {
-    if (cancellation || worker.exitCode !== null || worker.signalCode !== null) return;
-    cancellation = reason;
-    killProcessTree(worker);
-  };
-  const cancel = () => stop('cancelled');
   runMonitor.startRun({
     runId,
     executor: 'codex',
@@ -153,21 +195,103 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
     fastMode: Boolean(requestedProvider === 'openai' && fastMode),
     taskPreview: task.slice(0, 140),
     taskText: task.slice(0, 800),
-    cancel,
+    cancel: () => stop('cancelled'),
   });
 
+  let stop = () => {};
+
   return new Promise(resolve => {
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) cancel();
     let silentTimer;
     const armSilentTimer = () => {
       if (silentTimer) clearTimeout(silentTimer);
-      if (silentTimeoutSeconds > 0) {
+      if (silentTimeoutSeconds > 0 && !settled) {
         silentTimer = setTimeout(() => stop('timed_out'), silentTimeoutSeconds * 1000);
       }
     };
     armSilentTimer();
     const totalTimer = setTimeout(() => stop('timed_out'), totalTimeoutSeconds * 1000);
+
+    const finalize = async (exitCode, termSignal) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      clearTimeout(totalTimer);
+      if (silentTimer) clearTimeout(silentTimer);
+      if (exitGraceTimer) clearTimeout(exitGraceTimer);
+      if (postTurnTimer) clearTimeout(postTurnTimer);
+      lines.close();
+      try { worker.stdout?.destroy(); } catch {}
+      try { worker.stdin?.destroy(); } catch {}
+      let raw = '';
+      let readError;
+      try {
+        raw = readFileSync(finalFile, 'utf8');
+      } catch (error) {
+        readError = error;
+      }
+      const effectiveExitCode = (postTurnKilled && turn === 'turn.completed') ? 0 : exitCode;
+      const interpreted = interpretReceipt({ raw, readError, spawnError, cancellation, exitCode: effectiveExitCode, turn });
+      const { status, summary } = interpreted;
+      spawnError = interpreted.spawnError;
+      let diff = '';
+      let isolationSummary;
+      if (isolatedCopy) {
+        try {
+          const collected = await collectIsolatedResult({ dataDir, runId: isolatedCopy.runId, copyInfo: isolatedCopy });
+          diff = collected.diff;
+          isolationSummary = collected.isolation;
+        } catch {
+          isolationSummary = {
+            mode: 'git-copy',
+            runId: isolatedCopy.runId,
+            copyPath: isolatedCopy.copyWorkspace,
+            hasChanges: true,
+            changedFiles: [],
+            cleanedUp: false,
+          };
+        }
+      } else if (mode === 'workspace-write' && changes.size > 0) {
+        diff = await captureWorkspaceDiff(workspace);
+      }
+      runMonitor.finishRun(runId, { status, exitCode: effectiveExitCode, summary, usage: turnUsage, diff });
+      const mismatch = threadMismatch ? {
+        status: 'rejected',
+        failureCode: 'session_thread_mismatch',
+        message: 'Codex 返回的会话 ID 与本次任务的会话 ID 不一致，续聊索引未更新。请先核对执行结果。',
+      } : {};
+      resolve({
+        status, exitCode: effectiveExitCode, termSignal, spawnError, threadId, workspace, mode,
+        requestedModel, requestedProvider, fastMode: Boolean(requestedProvider === 'openai' && fastMode),
+        reasoningEffortMode: selection.effort, appliedReasoningEffort, failureCode, summary,
+        ...(turnUsage ? { usage: turnUsage } : {}),
+        ...(isolationSummary ? { isolation: isolationSummary } : {}),
+        fileChangeEvents: Array.from(changes, ([file, kind]) => ({ file, kind })).slice(0, 120),
+        commands: commands.slice(-40),
+        ...mismatch,
+      });
+    };
+
+    const scheduleExitFinalize = (exitCode, termSignal) => {
+      if (settled) return;
+      if (exitGraceTimer) clearTimeout(exitGraceTimer);
+      exitGraceTimer = setTimeout(() => { void finalize(exitCode, termSignal); }, exitGraceMs);
+    };
+
+    stop = reason => {
+      if (settled) return;
+      if (worker.exitCode !== null || worker.signalCode !== null) {
+        if (!cancellation && !postTurnKilled) cancellation = reason;
+        void finalize(worker.exitCode, worker.signalCode);
+        return;
+      }
+      if (cancellation) return;
+      cancellation = reason;
+      killProcessTree(worker);
+      scheduleExitFinalize(worker.exitCode, worker.signalCode);
+    };
+    const onAbort = () => stop('cancelled');
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
 
     worker.stdout.on('data', armSilentTimer);
     lines.on('line', line => {
@@ -180,7 +304,17 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
         if (observedThreadId && id !== observedThreadId) threadMismatch = true;
         observedThreadId ??= id;
       }
-      if (event.type === 'turn.completed' || event.type === 'turn.failed') turn = event.type;
+      if (event.type === 'turn.completed' || event.type === 'turn.failed') {
+        turn = event.type;
+        if (!postTurnTimer && !settled) {
+          postTurnTimer = setTimeout(() => {
+            if (settled || worker.exitCode !== null || worker.signalCode !== null) return;
+            postTurnKilled = true;
+            killProcessTree(worker);
+            scheduleExitFinalize(0, null);
+          }, postTurnGraceMs);
+        }
+      }
       if (event.type === 'turn.completed' && event.usage && typeof event.usage === 'object' && (
         typeof event.usage.input_tokens === 'number'
         || typeof event.usage.cached_input_tokens === 'number'
@@ -229,59 +363,17 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
       }
     });
 
-    worker.on('error', e => { spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed'; });
+    worker.on('error', e => {
+      spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed';
+      scheduleExitFinalize(worker.exitCode, worker.signalCode);
+    });
     worker.stdin.on('error', () => {});
-    worker.on('close', async (exitCode, termSignal) => {
-      signal.removeEventListener('abort', cancel);
-      clearTimeout(totalTimer);
-      if (silentTimer) clearTimeout(silentTimer);
-      lines.close();
-      let raw = '';
-      let readError;
-      try {
-        raw = readFileSync(finalFile, 'utf8');
-      } catch (error) {
-        readError = error;
-      }
-      const interpreted = interpretReceipt({ raw, readError, spawnError, cancellation, exitCode, turn });
-      const { status, summary } = interpreted;
-      spawnError = interpreted.spawnError;
-      let diff = '';
-      let isolationSummary;
-      if (isolatedCopy) {
-        try {
-          const collected = await collectIsolatedResult({ dataDir, runId: isolatedCopy.runId, copyInfo: isolatedCopy });
-          diff = collected.diff;
-          isolationSummary = collected.isolation;
-        } catch {
-          isolationSummary = {
-            mode: 'git-copy',
-            runId: isolatedCopy.runId,
-            copyPath: isolatedCopy.copyWorkspace,
-            hasChanges: true,
-            changedFiles: [],
-            cleanedUp: false,
-          };
-        }
-      } else if (mode === 'workspace-write' && changes.size > 0) {
-        diff = await captureWorkspaceDiff(workspace);
-      }
-      runMonitor.finishRun(runId, { status, exitCode, summary, usage: turnUsage, diff });
-      const mismatch = threadMismatch ? {
-        status: 'rejected',
-        failureCode: 'session_thread_mismatch',
-        message: 'Codex 返回的会话 ID 与本次任务的会话 ID 不一致，续聊索引未更新。请先核对执行结果。',
-      } : {};
-      resolve({
-        status, exitCode, termSignal, spawnError, threadId, workspace, mode,
-        requestedModel, requestedProvider, fastMode: Boolean(requestedProvider === 'openai' && fastMode),
-        reasoningEffortMode: selection.effort, appliedReasoningEffort, failureCode, summary,
-        ...(turnUsage ? { usage: turnUsage } : {}),
-        ...(isolationSummary ? { isolation: isolationSummary } : {}),
-        fileChangeEvents: Array.from(changes, ([file, kind]) => ({ file, kind })).slice(0, 120),
-        commands: commands.slice(-40),
-        ...mismatch,
-      });
+    worker.on('exit', (exitCode, termSignal) => {
+      if (postTurnTimer) clearTimeout(postTurnTimer);
+      scheduleExitFinalize(exitCode, termSignal);
+    });
+    worker.on('close', (exitCode, termSignal) => {
+      void finalize(exitCode, termSignal);
     });
     worker.stdin.end(instructions, 'utf8');
   });
@@ -312,12 +404,10 @@ function runDsh({ runId, signal, workspace, task, mode, provider, model, reasoni
   let stderr = '';
   let cancellation = null;
   let spawnError = null;
-  const stop = reason => {
-    if (cancellation || worker.exitCode !== null || worker.signalCode !== null) return;
-    cancellation = reason;
-    killProcessTree(worker);
-  };
-  const cancel = () => stop('cancelled');
+  let settled = false;
+  let exitGraceTimer;
+  let stop = () => {};
+
   runMonitor.startRun({
     runId,
     executor: 'dsh',
@@ -329,17 +419,17 @@ function runDsh({ runId, signal, workspace, task, mode, provider, model, reasoni
     fastMode: false,
     taskPreview: task.slice(0, 140),
     taskText: task.slice(0, 800),
-    cancel,
+    cancel: () => stop('cancelled'),
   });
   runMonitor.recordThought(runId, '正在通过 DeepSeek Harness 执行任务…');
   return new Promise(resolve => {
-    signal.addEventListener('abort', cancel, { once: true });
-    if (signal.aborted) cancel();
-    worker.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); if (stdout.length > 32000) stdout = stdout.slice(-32000); });
-    worker.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); if (stderr.length > 8000) stderr = stderr.slice(-8000); });
-    worker.on('error', e => { spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed'; });
-    worker.on('close', async (exitCode, termSignal) => {
-      signal.removeEventListener('abort', cancel);
+    const finalize = async (exitCode, termSignal) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      if (exitGraceTimer) clearTimeout(exitGraceTimer);
+      try { worker.stdout?.destroy(); } catch {}
+      try { worker.stderr?.destroy(); } catch {}
       let output = '';
       try {
         if (existsSync(outputFile)) output = readFileSync(outputFile, 'utf8').trim();
@@ -350,7 +440,35 @@ function runDsh({ runId, signal, workspace, task, mode, provider, model, reasoni
       const diff = mode === 'workspace-write' ? await captureWorkspaceDiff(workspace) : '';
       runMonitor.finishRun(runId, { status, exitCode, summary, usage: null, diff });
       resolve({ status, exitCode, termSignal, spawnError, workspace, mode, provider, model, summary });
+    };
+    const scheduleExitFinalize = (exitCode, termSignal) => {
+      if (settled) return;
+      if (exitGraceTimer) clearTimeout(exitGraceTimer);
+      exitGraceTimer = setTimeout(() => { void finalize(exitCode, termSignal); }, exitGraceMs);
+    };
+    stop = reason => {
+      if (settled) return;
+      if (worker.exitCode !== null || worker.signalCode !== null) {
+        if (!cancellation) cancellation = reason;
+        void finalize(worker.exitCode, worker.signalCode);
+        return;
+      }
+      if (cancellation) return;
+      cancellation = reason;
+      killProcessTree(worker);
+      scheduleExitFinalize(worker.exitCode, worker.signalCode);
+    };
+    const onAbort = () => stop('cancelled');
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    worker.stdout.on('data', chunk => { stdout += chunk.toString('utf8'); if (stdout.length > 32000) stdout = stdout.slice(-32000); });
+    worker.stderr.on('data', chunk => { stderr += chunk.toString('utf8'); if (stderr.length > 8000) stderr = stderr.slice(-8000); });
+    worker.on('error', e => {
+      spawnError = codePattern.test(e.code || '') ? e.code : 'spawn_failed';
+      scheduleExitFinalize(worker.exitCode, worker.signalCode);
     });
+    worker.on('exit', (exitCode, termSignal) => scheduleExitFinalize(exitCode, termSignal));
+    worker.on('close', (exitCode, termSignal) => { void finalize(exitCode, termSignal); });
   });
 }
 
