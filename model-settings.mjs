@@ -89,6 +89,8 @@ export function mergeOpenaiCatalog(cached = [], live = []) {
 
 export function registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe = exe, runMonitor = null) {
   ensureDataDir(dataDir);
+  const resolveExe = typeof exe === 'function' ? exe : () => exe;
+  const resolveNativeExe = typeof nativeExe === 'function' ? nativeExe : () => nativeExe;
   const nativePath = path.join(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'models_cache.json');
   const settingPath = path.join(dataDir, 'model-settings.json');
 
@@ -146,7 +148,7 @@ export function registerModelSettings(server, pluginRoot, dataDir, result, exe, 
   async function readMagpieCatalog() {
     if (Date.now() - fetchedAt > 300000) {
       try {
-        lookup ||= fetchCodexCatalog(exe, 'magpie').finally(() => { lookup = undefined; });
+        lookup ||= fetchCodexCatalog(resolveExe(), 'magpie').finally(() => { lookup = undefined; });
         lastMagpie = await lookup;
         catalogWarning = undefined;
       } catch (error) {
@@ -214,7 +216,7 @@ export function registerModelSettings(server, pluginRoot, dataDir, result, exe, 
 
   function startOpenaiRefresh() {
     if (!openaiLookup) {
-      openaiLookup = fetchCodexCatalog(nativeExe, 'openai')
+      openaiLookup = fetchCodexCatalog(resolveNativeExe(), 'openai')
         .then((rows) => { lastOpenai = rows; })
         .catch(() => {
           // app-server 暂不可用时，读取 models_cache.json 作为回退。
