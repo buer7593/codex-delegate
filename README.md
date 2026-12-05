@@ -30,8 +30,8 @@ npm run build:ui
 | 配置 | 用途 |
 | --- | --- |
 | `CODEX_DELEGATE_ROOTS` | 允许的父目录，格式为 JSON 数组字符串。实际工作区必须是其中一个目录的子目录。 |
-| `CODEX_DELEGATE_EXE` | Codex 或 Magpie 路由版 CLI 的实际可执行文件路径，留空时从 `PATH` 找 `codex`。 |
-| `CODEX_DELEGATE_NATIVE_EXE` | 使用 ChatGPT 账号时可选的原生 Codex 可执行文件路径。 |
+| `CODEX_DELEGATE_EXE` | Codex 或 Magpie 路由版 CLI 的可执行文件路径或版本父目录（如 `bin`）；留空时自动从 `PATH` 与 Windows/macOS/Linux 标准安装目录查找，若版本哈希子目录过期会自动回退到同级最新版本。 |
+| `CODEX_DELEGATE_NATIVE_EXE` | 使用 ChatGPT 账号时可选的原生 Codex 可执行文件路径或版本父目录；若原哈希/版本子目录失效，会自动恢复到同级最新版本或标准安装路径。 |
 | `CODEX_HOME` | 可选的 Codex 配置与会话目录，使用本机实际路径。 |
 | `DSH_HOME`、`DSH_CLI_PATH` | 可选的 DSH 数据目录与 CLI 路径。 |
 

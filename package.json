@@ -6,7 +6,7 @@
   "description": "Antigravity 本地 Codex 与 DSH（DeepSeek / Qwen）派活与控制台插件",
   "scripts": {
     "build:ui": "node scripts/build-ui.mjs",
-    "test": "node --test receipt.test.mjs model-settings.test.mjs task-sessions.test.mjs run-monitor.test.mjs git-isolation.test.mjs lifecycle.test.mjs"
+    "test": "node --test receipt.test.mjs model-settings.test.mjs task-sessions.test.mjs run-monitor.test.mjs git-isolation.test.mjs lifecycle.test.mjs codex-binary.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^1.0.0",

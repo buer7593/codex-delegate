@@ -14,12 +14,11 @@ import { routeConfigArgs } from './model-routing.mjs';
 import { isThreadId, prepareTaskSession, sessionKeyPattern, uuidPattern } from './task-sessions.mjs';
 import { captureWorkspaceDiff, createRunMonitor } from './run-monitor.mjs';
 import { applyIsolatedCopy, collectIsolatedResult, createIsolatedCopy, discardIsolatedCopy, listIsolatedCopies, readIsolatedMeta } from './git-isolation.mjs';
+import { resolveCodexEngine } from './codex-binary.mjs';
 
 const version = '2.0.0';
-const exe = process.env.CODEX_DELEGATE_EXE || 'codex';
-const nativeExe = (process.env.CODEX_DELEGATE_NATIVE_EXE && existsSync(process.env.CODEX_DELEGATE_NATIVE_EXE))
-  ? process.env.CODEX_DELEGATE_NATIVE_EXE
-  : exe;
+const resolveRoutedExe = () => resolveCodexEngine('magpie');
+const resolveNativeExe = () => resolveCodexEngine('openai');
 // 解析允许派活的父目录，使用真实路径判断工作区归属。
 const allowedRoots = JSON.parse(process.env.CODEX_DELEGATE_ROOTS || '[]')
   .filter(root => path.isAbsolute(root) && existsSync(root))
@@ -165,7 +164,7 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
     mode === 'read-only' ? '本次只读，不要修改任何文件。' : '文件改动限制在任务单声明并经用户授权的范围。',
     '', task,
   ].join('\n');
-  const engine = requestedProvider === 'openai' ? nativeExe : exe;
+  const engine = resolveCodexEngine(requestedProvider);
   const worker = spawn(engine, args, { cwd: targetCwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env });
   let cancellation = null;
   let spawnError = null;
@@ -540,7 +539,7 @@ const server = new McpServer({ name: 'codex-delegate', version }, {
 });
 
 const runMonitor = createRunMonitor(dataDir);
-const { readSelection, availableEfforts, readDshSettings } = registerModelSettings(server, pluginRoot, dataDir, result, exe, nativeExe, runMonitor);
+const { readSelection, availableEfforts, readDshSettings } = registerModelSettings(server, pluginRoot, dataDir, result, resolveRoutedExe, resolveNativeExe, runMonitor);
 
 async function checkReasoningEffort(selection, appliedReasoningEffort) {
   const supported = await availableEfforts(selection);

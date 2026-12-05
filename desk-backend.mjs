@@ -4,6 +4,7 @@ import path from 'node:path';
 import { spawn, spawnSync, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { findStandardCodexBinary, resolveCodexExecutable } from './codex-binary.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const PLUGIN_ROOT = __dirname;
@@ -954,67 +955,15 @@ function findCliOnPath(name) {
 
 function findCodexBinary() {
   for (const candidate of [process.env.CODEX_DELEGATE_NATIVE_EXE, process.env.CODEX_DELEGATE_EXE, process.env.CODEX_BIN]) {
-    if (isCliFile(candidate)) return candidate;
+    const resolved = resolveCodexExecutable(candidate, { allowStandardFallback: false, fallback: null });
+    if (isCliFile(resolved)) return resolved;
   }
   if (isCliFile(cachedCodexBinary)) return cachedCodexBinary;
   if (Date.now() - codexLastMissingAt < CLI_MISS_CACHE_MS) return null;
 
-  cachedCodexBinary = findCliOnPath('codex');
+  cachedCodexBinary = findStandardCodexBinary();
   if (cachedCodexBinary) return cachedCodexBinary;
 
-  // 动态查询 MSIX 或应用商店的安装包。普通用户通常无法直接列出 WindowsApps。
-  // 自动更新也会改变带版本号的目录名。
-  if (process.platform === 'win32') {
-    const psRes = spawnSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        "(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
-      ],
-      CLI_PROBE_OPTIONS,
-    );
-    if (psRes.status === 0 && psRes.stdout) {
-      const installDir = psRes.stdout.trim();
-      if (installDir) {
-        const exe = path.join(installDir, 'app', 'resources', 'codex.exe');
-        if (fs.existsSync(exe)) {
-          cachedCodexBinary = exe;
-          return exe;
-        }
-      }
-    }
-  }
-
-  const programFiles = process.env.ProgramW6432 || process.env.ProgramFiles;
-  const winAppsRoot = process.platform === 'win32' && programFiles && path.join(programFiles, 'WindowsApps');
-  try {
-    if (winAppsRoot && fs.existsSync(winAppsRoot)) {
-      const pkgs = fs
-        .readdirSync(winAppsRoot)
-        .filter((name) => name.startsWith('OpenAI.Codex_'))
-        .sort()
-        .reverse();
-      for (const pkg of pkgs) {
-        const exe = path.join(winAppsRoot, pkg, 'app', 'resources', 'codex.exe');
-        if (fs.existsSync(exe)) {
-          cachedCodexBinary = exe;
-          return exe;
-        }
-      }
-    }
-  } catch {
-    // 当前账号可能没有权限列出 WindowsApps。
-  }
-
-  if (process.env.APPDATA) {
-    const npmBin = path.join(process.env.APPDATA, 'npm', 'codex.cmd');
-    if (fs.existsSync(npmBin)) {
-      cachedCodexBinary = npmBin;
-      return npmBin;
-    }
-  }
   codexLastMissingAt = Date.now();
   return null;
 }
@@ -1094,7 +1043,12 @@ export function detectAgentAvailability({ codexHome, dshHome, codexInstalled, ds
   const dshDir = resolveDshHome(dshHome);
   const codexData = ['config.toml', 'models_cache.json', 'sessions'].some(name => fs.existsSync(path.join(codexDir, name)));
   const dshData = ['.credentials.yaml', path.join('profiles', 'desktop', 'cordis.patch.yml'), '.dshw-usage.json'].some(name => fs.existsSync(path.join(dshDir, name)));
-  const codexBinary = [process.env.CODEX_DELEGATE_NATIVE_EXE, process.env.CODEX_DELEGATE_EXE, process.env.CODEX_BIN, cachedCodexBinary, process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'codex.cmd')].find(isCliFile);
+  const codexBinary = [
+    ...[process.env.CODEX_DELEGATE_NATIVE_EXE, process.env.CODEX_DELEGATE_EXE, process.env.CODEX_BIN]
+      .map(candidate => resolveCodexExecutable(candidate, { allowStandardFallback: false, fallback: null })),
+    cachedCodexBinary,
+    process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'codex.cmd'),
+  ].find(isCliFile);
   const dshBinary = [process.env.DSH_CLI_PATH, cachedDshBinary, ...[process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'), process.env.ProgramFiles, process.env.ProgramW6432].filter(Boolean).map(root => path.join(root, 'DeepSeek Harness', 'resources', 'runtime', 'cli', 'bin', 'dsh.cmd'))].find(isCliFile);
   if (typeof codexInstalled !== 'boolean' && !codexBinary) probeAvailability('codex');
   if (typeof dshInstalled !== 'boolean' && !dshBinary) probeAvailability('dsh');
