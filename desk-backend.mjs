@@ -835,14 +835,18 @@ function extractRateLimitsFromObject(obj) {
   return null;
 }
 
+const WEEKLY_WINDOW_THRESHOLD_MINUTES = 1440;
+
 function normalizeWindow(win) {
   if (!win || typeof win !== 'object') return null;
   const rawUsed =
     win.used_percent ?? win.usedPercent ?? (win.remaining_percent != null ? 100 - Number(win.remaining_percent) : null);
   if (rawUsed == null || !Number.isFinite(Number(rawUsed))) return null;
-  const usedPercent = Math.max(0, Math.min(100, Number(Number(rawUsed).toFixed(1))));
-  const remainingPercent = Math.max(0, Math.min(100, Number((100 - usedPercent).toFixed(1))));
-  const windowMinutes = Number(win.window_minutes ?? win.windowDurationMins ?? win.windowMinutes ?? 0) || null;
+  const rawWindowMinutes = win.window_minutes ?? win.windowDurationMins ?? win.windowMinutes;
+  const parsedMinutes = rawWindowMinutes == null ? null : Number(rawWindowMinutes);
+  const windowMinutes = parsedMinutes != null && Number.isFinite(parsedMinutes) && parsedMinutes > 0
+    ? parsedMinutes
+    : null;
   const rawResets = win.resets_at ?? win.resetsAt ?? null;
   let resetsAt = null;
   if (rawResets != null) {
@@ -851,11 +855,17 @@ function normalizeWindow(win) {
       resetsAt = num > 1e12 ? Math.floor(num / 1000) : Math.floor(num);
     }
   }
+  // 忽略停用或占位窗口（例如仅启用周额度的 Pro 账号，secondary 会返回 window_minutes=0 且 resets_at=null）。
+  if (parsedMinutes != null && Number.isFinite(parsedMinutes) && parsedMinutes <= 0 && resetsAt == null) {
+    return null;
+  }
+  const usedPercent = Math.max(0, Math.min(100, Number(Number(rawUsed).toFixed(1))));
+  const remainingPercent = Math.max(0, Math.min(100, Number((100 - usedPercent).toFixed(1))));
   const expired = Boolean(resetsAt && resetsAt * 1000 <= Date.now());
   return { usedPercent, remainingPercent, windowMinutes, resetsAt, expired };
 }
 
-function buildQuotaPayload(rateLimits, { source, updatedAt, warning = null }) {
+export function buildQuotaPayload(rateLimits, { source, updatedAt, warning = null }) {
   if (!rateLimits || typeof rateLimits !== 'object') {
     return {
       available: false,
@@ -870,11 +880,51 @@ function buildQuotaPayload(rateLimits, { source, updatedAt, warning = null }) {
   const primary = normalizeWindow(rateLimits.primary);
   const secondary = normalizeWindow(rateLimits.secondary);
 
-  let fiveHour = primary;
-  let weekly = secondary;
-  if (primary?.windowMinutes && secondary?.windowMinutes && primary.windowMinutes > secondary.windowMinutes) {
-    fiveHour = secondary;
-    weekly = primary;
+  let fiveHour = null;
+  let weekly = null;
+
+  if (primary && secondary) {
+    if (primary.windowMinutes && secondary.windowMinutes) {
+      if (primary.windowMinutes > secondary.windowMinutes) {
+        fiveHour = secondary;
+        weekly = primary;
+      } else {
+        fiveHour = primary;
+        weekly = secondary;
+      }
+    } else if (primary.windowMinutes) {
+      if (primary.windowMinutes >= WEEKLY_WINDOW_THRESHOLD_MINUTES) {
+        weekly = primary;
+        fiveHour = secondary;
+      } else {
+        fiveHour = primary;
+        weekly = secondary;
+      }
+    } else if (secondary.windowMinutes) {
+      if (secondary.windowMinutes >= WEEKLY_WINDOW_THRESHOLD_MINUTES) {
+        weekly = secondary;
+        fiveHour = primary;
+      } else {
+        fiveHour = secondary;
+        weekly = primary;
+      }
+    } else {
+      fiveHour = primary;
+      weekly = secondary;
+    }
+  } else {
+    const only = primary || secondary;
+    if (only) {
+      if (only.windowMinutes && only.windowMinutes >= WEEKLY_WINDOW_THRESHOLD_MINUTES) {
+        weekly = only;
+      } else if (only.windowMinutes) {
+        fiveHour = only;
+      } else if (primary) {
+        fiveHour = primary;
+      } else {
+        weekly = secondary;
+      }
+    }
   }
 
   return {
