@@ -620,6 +620,10 @@ html, body {
   gap: 14px;
 }
 
+.quota-grid.single-window {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .quota-card {
   position: relative;
   border-radius: var(--radius-lg);

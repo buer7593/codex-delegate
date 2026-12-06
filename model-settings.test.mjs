@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { codexModelArgs, mergeOpenaiCatalog, resolveSavedSelection } from './model-settings.mjs';
-import { detectAgentAvailability, ensureDataDir, getDeepSeekPricingTier, readSettings, updateSettings } from './desk-backend.mjs';
+import { buildQuotaPayload, detectAgentAvailability, ensureDataDir, getDeepSeekPricingTier, readSettings, updateSettings } from './desk-backend.mjs';
 
 test('resolveSavedSelection provides safe defaults and preserves extended fields', () => {
   const def = resolveSavedSelection();
@@ -101,4 +101,39 @@ test('mergeOpenaiCatalog surfaces live models absent from stale models_cache.jso
   assert.deepEqual(merged[0].reasoningEfforts, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   assert.equal(merged[1].supportsFast, true);
   assert.equal(merged[1].fastTierDescription, 'fast');
+});
+
+test('buildQuotaPayload maps weekly-only Pro accounts to weekly and drops empty placeholder windows', () => {
+  const proWeeklyOnly = buildQuotaPayload({
+    plan_type: 'pro',
+    primary: { used_percent: 83, window_minutes: 10080, resets_at: 1796888885 },
+    secondary: { used_percent: 0, window_minutes: 0, resets_at: null },
+  }, { source: 'local-session', updatedAt: '2026-12-06T12:40:26.151Z' });
+
+  assert.equal(proWeeklyOnly.available, true);
+  assert.equal(proWeeklyOnly.planType, 'pro');
+  assert.equal(proWeeklyOnly.fiveHour, null);
+  assert.equal(proWeeklyOnly.weekly.usedPercent, 83);
+  assert.equal(proWeeklyOnly.weekly.remainingPercent, 17);
+  assert.equal(proWeeklyOnly.weekly.windowMinutes, 10080);
+
+  const dualWindow = buildQuotaPayload({
+    plan_type: 'plus',
+    primary: { used_percent: 25, window_minutes: 300, resets_at: 1796888885 },
+    secondary: { used_percent: 40, window_minutes: 10080, resets_at: 1796999999 },
+  }, { source: 'live-rpc', updatedAt: '2026-12-06T12:40:26.151Z' });
+
+  assert.equal(dualWindow.fiveHour.windowMinutes, 300);
+  assert.equal(dualWindow.fiveHour.remainingPercent, 75);
+  assert.equal(dualWindow.weekly.windowMinutes, 10080);
+  assert.equal(dualWindow.weekly.remainingPercent, 60);
+
+  const fiveHourOnly = buildQuotaPayload({
+    plan_type: 'plus',
+    primary: { used_percent: 10, window_minutes: 300, resets_at: 1796888885 },
+    secondary: null,
+  }, { source: 'live-rpc', updatedAt: '2026-12-06T12:40:26.151Z' });
+
+  assert.equal(fiveHourOnly.fiveHour.windowMinutes, 300);
+  assert.equal(fiveHourOnly.weekly, null);
 });
