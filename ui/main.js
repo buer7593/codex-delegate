@@ -1555,13 +1555,17 @@ function defaultAutoTheme() {
 }
 
 function setTheme(name = defaultAutoTheme()) {
-  document.documentElement.dataset.theme = name;
-  document.documentElement.style.colorScheme = name === 'ink' ? 'dark' : 'light';
+  const root = document.documentElement;
+  root.classList.add('no-theme-transition');
+  root.dataset.theme = name;
+  root.style.colorScheme = name === 'fuling' ? 'light' : 'dark';
   document.querySelectorAll('.theme-pill').forEach((btn) => {
     const active = btn.dataset.themeChoice === name;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   });
+  void root.offsetHeight;
+  root.classList.remove('no-theme-transition');
 }
 
 function syncHostTheme(ctx) {
