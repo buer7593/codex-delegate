@@ -393,7 +393,7 @@ function renderEfforts() {
     btn.type = 'button';
     btn.className = `effort-pill${key === currentEffort ? ' active' : ''}`;
     btn.disabled = busy;
-    btn.innerHTML = `${key}<span style="display:block;font-size:10px;font-weight:500;opacity:0.82;margin-top:1px;">${meta.zh}</span>`;
+    btn.innerHTML = `${key}<span>${meta.zh}</span>`;
     btn.addEventListener('click', () => updateSettings({ effort: key }, `推理强度已设为 ${meta.zh}`));
     bar.appendChild(btn);
   }
