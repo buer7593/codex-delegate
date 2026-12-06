@@ -1,92 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-labelledby="title">
-  <title id="title">风绫 · 银紫弯月与飞绫</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title">
+  <title id="title">精密工程仪表台 · 默认横幅</title>
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2="1200" y2="420" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#DFD1F2"/>
-      <stop offset=".46" stop-color="#EAE0F6"/>
-      <stop offset=".86" stop-color="#F6F2FC"/>
-      <stop offset="1" stop-color="#FAF7FD"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0B1220"/>
+      <stop offset="0.52" stop-color="#111C30"/>
+      <stop offset="1" stop-color="#0E1524"/>
     </linearGradient>
-    <radialGradient id="mist" cx="320" cy="165" r="345" gradientUnits="userSpaceOnUse" gradientTransform="matrix(1 0 0 .68 0 53)">
-      <stop stop-color="#FFFBFF" stop-opacity=".94"/>
-      <stop offset=".49" stop-color="#F6F2FC" stop-opacity=".68"/>
-      <stop offset="1" stop-color="#F6F2FC" stop-opacity="0"/>
+    <radialGradient id="glowBlue" cx="270" cy="145" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B82F6" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#2563EB" stop-opacity="0.11"/>
+      <stop offset="1" stop-color="#2563EB" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="fade" x1="465" y1="0" x2="935" y2="0" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFF"/>
-      <stop offset="1" stop-color="#FFF" stop-opacity="0"/>
+    <radialGradient id="glowEmerald" cx="560" cy="280" r="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#10B981" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#93C5FD" stroke-opacity="0.09" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="traceA" x1="40" y1="240" x2="720" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60A5FA" stop-opacity="0"/>
+      <stop offset="0.28" stop-color="#60A5FA" stop-opacity="0.88"/>
+      <stop offset="0.72" stop-color="#34D399" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#34D399" stop-opacity="0"/>
     </linearGradient>
-    <mask id="veil" x="0" y="0" width="1200" height="420" maskUnits="userSpaceOnUse">
-      <path d="M0 0h1200v420H0z" fill="url(#fade)"/>
-    </mask>
-    <linearGradient id="violet" x1="110" y1="70" x2="542" y2="337" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8C78A8" stop-opacity=".43"/>
-      <stop offset=".29" stop-color="#C1ACD7" stop-opacity=".65"/>
-      <stop offset=".53" stop-color="#F9F4FF" stop-opacity=".87"/>
-      <stop offset=".69" stop-color="#9D86B6" stop-opacity=".48"/>
-      <stop offset="1" stop-color="#E0CEE9" stop-opacity=".2"/>
+    <linearGradient id="traceB" x1="0" y1="280" x2="640" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#93C5FD" stop-opacity="0"/>
+      <stop offset="0.4" stop-color="#93C5FD" stop-opacity="0.48"/>
+      <stop offset="1" stop-color="#60A5FA" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="rose" x1="126" y1="335" x2="638" y2="164" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#B67B9B" stop-opacity=".62"/>
-      <stop offset=".34" stop-color="#E9CEE3" stop-opacity=".64"/>
-      <stop offset=".61" stop-color="#FFFAFF" stop-opacity=".86"/>
-      <stop offset=".81" stop-color="#B67B9B" stop-opacity=".48"/>
-      <stop offset="1" stop-color="#DCB8D2" stop-opacity=".37"/>
-    </linearGradient>
-    <linearGradient id="silkLight" x1="54" y1="0" x2="780" y2="0" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFF" stop-opacity="0"/>
-      <stop offset=".33" stop-color="#FFF" stop-opacity=".86"/>
-      <stop offset=".66" stop-color="#FDF9FF" stop-opacity=".7"/>
-      <stop offset="1" stop-color="#FFF" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="silver" x1="264" y1="107" x2="358" y2="260" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFF"/>
-      <stop offset=".52" stop-color="#F9F4FF"/>
-      <stop offset="1" stop-color="#AE96CA"/>
-    </linearGradient>
-    <linearGradient id="orbit" x1="156" y1="127" x2="484" y2="226" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#A48ABF" stop-opacity=".12"/>
-      <stop offset=".49" stop-color="#9A79AF" stop-opacity=".65"/>
-      <stop offset="1" stop-color="#AF90C4" stop-opacity="0"/>
-    </linearGradient>
-    <path id="glint" d="M0-12Q1-1 12 0Q1 1 0 12Q-1 1-12 0Q-1-1 0-12Z"/>
   </defs>
+  <rect width="1200" height="360" fill="url(#bg)"/>
+  <rect width="1200" height="360" fill="url(#grid)"/>
+  <rect width="1200" height="360" fill="url(#glowBlue)"/>
+  <rect width="1200" height="360" fill="url(#glowEmerald)"/>
 
-  <path d="M0 0h1200v420H0z" fill="url(#sky)"/>
-  <path d="M0 0h1200v420H0z" fill="url(#mist)"/>
+  <!-- Precision telemetry waveform & reference ticks -->
+  <g fill="none" stroke-linecap="round">
+    <path d="M 36 248 C 128 248, 166 156, 258 156 C 344 156, 374 214, 464 186 C 538 162, 594 114, 710 124" stroke="url(#traceA)" stroke-width="2.2"/>
+    <path d="M 20 278 C 140 264, 198 206, 294 212 C 392 218, 444 252, 540 210 C 600 184, 646 168, 720 172" stroke="url(#traceB)" stroke-width="1.4"/>
+  </g>
 
-  <g mask="url(#veil)">
-    <path d="M-44 131C95 47 156 87 235 140C343 214 381 299 496 285C613 271 685 220 872 254C696 269 586 333 481 322C353 311 287 243 194 176C104 111 48 107-44 176Z" fill="url(#violet)"/>
-    <path d="M-44 131C95 47 156 87 235 140C343 214 381 299 496 285C613 271 685 220 872 254C686 238 607 303 493 300C388 297 322 229 219 161C126 99 54 96-44 149Z" fill="url(#silkLight)" opacity=".64"/>
-    <path d="M-36 149C87 84 153 110 224 158C326 227 385 305 498 304C606 303 711 238 870 254" fill="none" stroke="url(#silkLight)" stroke-width="1.6"/>
-    <path d="M-29 160C86 102 147 121 214 171C313 245 385 317 496 315C624 312 703 251 871 254" fill="none" stroke="#957DAF" stroke-opacity=".24"/>
+  <!-- Calibrated instrument nodes -->
+  <g>
+    <circle cx="258" cy="156" r="10" fill="#3B82F6" fill-opacity="0.18"/>
+    <circle cx="258" cy="156" r="3.5" fill="#93C5FD"/>
+    <circle cx="464" cy="186" r="8" fill="#10B981" fill-opacity="0.18"/>
+    <circle cx="464" cy="186" r="3" fill="#6EE7B7"/>
+    <line x1="258" y1="168" x2="258" y2="292" stroke="#60A5FA" stroke-opacity="0.22" stroke-dasharray="3 4"/>
+    <line x1="464" y1="196" x2="464" y2="292" stroke="#34D399" stroke-opacity="0.2" stroke-dasharray="3 4"/>
+  </g>
 
-    <path d="M174 201a153 105 0 0 1 230-97M217 262a155 103 0 0 0 219-111" fill="none" stroke="url(#orbit)"/>
-    <path d="M196 166c21-38 57-64 104-78m71 179c28-14 50-37 66-65" fill="none" stroke="#FFF" stroke-opacity=".77" stroke-width="1.5" stroke-linecap="round"/>
-    <path d="M344 111C300 113 266 151 268 194C270 239 309 271 352 265C381 261 405 240 413 210C394 234 357 241 328 223C300 206 291 172 304 144C312 128 326 117 344 111Z" fill="#A58ABD" opacity=".17" transform="translate(0 5)"/>
-    <path d="M344 111C300 113 266 151 268 194C270 239 309 271 352 265C381 261 405 240 413 210C394 234 357 241 328 223C300 206 291 172 304 144C312 128 326 117 344 111Z" fill="url(#silver)" stroke="#FFFCFF" stroke-opacity=".8" stroke-width="1.4"/>
-    <path d="M275 189C274 228 308 259 343 258C369 258 390 245 402 228" fill="none" stroke="#FFF" stroke-opacity=".58" stroke-width="1.4" stroke-linecap="round"/>
-
-    <path d="M-39 312C80 378 174 338 263 282C343 233 398 240 475 200C554 159 606 103 751 110C622 127 576 187 487 223C410 254 357 247 276 304C189 366 77 395-39 349Z" fill="url(#rose)"/>
-    <path d="M-39 312C80 378 174 338 263 282C343 233 398 240 475 200C554 159 606 103 751 110C617 121 566 175 480 212C404 245 346 242 266 290C174 345 84 388-39 330Z" fill="url(#silkLight)" opacity=".56"/>
-    <path d="M-40 328C79 383 177 346 269 290C353 239 405 246 480 213C568 173 615 119 751 110" fill="none" stroke="url(#silkLight)" stroke-width="1.8"/>
-    <path d="M22 355C129 380 217 337 276 300C355 250 408 254 486 222C571 188 619 130 730 115" fill="none" stroke="#A86E92" stroke-opacity=".29"/>
-
-    <g fill="#FFF" stroke="#AB8ABC" stroke-opacity=".35" stroke-linejoin="round">
-      <use href="#glint" transform="translate(221 137) scale(.72)"/>
-      <use href="#glint" transform="translate(389 154)"/>
-      <use href="#glint" transform="translate(435 121) scale(.53)"/>
-      <use href="#glint" transform="translate(167 231) scale(.48)"/>
-      <use href="#glint" transform="translate(493 158) scale(.4)"/>
-    </g>
-    <g fill="#A487BD" opacity=".58">
-      <circle cx="183" cy="159" r="1.5"/>
-      <circle cx="205" cy="205" r="1.8"/>
-      <circle cx="245" cy="111" r="1.4"/>
-      <circle cx="375" cy="117" r="1.5"/>
-      <circle cx="420" cy="174" r="2"/>
-      <circle cx="462" cy="144" r="1.3"/>
-      <circle cx="453" cy="235" r="1.4"/>
-    </g>
+  <!-- Subtle top & bottom calibration rulers -->
+  <g stroke="#93C5FD" stroke-opacity="0.2" stroke-width="1">
+    <line x1="64" y1="36" x2="540" y2="36"/>
+    <line x1="64" y1="32" x2="64" y2="42"/>
+    <line x1="160" y1="33" x2="160" y2="40"/>
+    <line x1="256" y1="32" x2="256" y2="42"/>
+    <line x1="352" y1="33" x2="352" y2="40"/>
+    <line x1="448" y1="32" x2="448" y2="42"/>
+    <line x1="540" y1="33" x2="540" y2="40"/>
   </g>
 </svg>
