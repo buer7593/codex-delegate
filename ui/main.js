@@ -24,7 +24,7 @@ const DSH_EFFORT_LABELS = {
   max: { zh: '极致', desc: '最高推理强度，适合疑难调试与复杂推理' },
 };
 
-const app = new App({ name: 'codex-delegate-desk', version: '2.0.0' }, {});
+const app = new App({ name: 'codex-delegate-desk', version: __PLUGIN_VERSION__ }, {});
 let state = null;
 let busy = false;
 let toastTimer = null;

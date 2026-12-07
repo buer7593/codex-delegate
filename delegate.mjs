@@ -16,14 +16,14 @@ import { captureWorkspaceDiff, createRunMonitor } from './run-monitor.mjs';
 import { applyIsolatedCopy, collectIsolatedResult, createIsolatedCopy, discardIsolatedCopy, listIsolatedCopies, readIsolatedMeta } from './git-isolation.mjs';
 import { resolveCodexEngine } from './codex-binary.mjs';
 
-const version = '2.0.0';
+const pluginRoot = path.dirname(fileURLToPath(import.meta.url));
+const version = JSON.parse(readFileSync(path.join(pluginRoot, 'plugin.json'), 'utf8')).version;
 const resolveRoutedExe = () => resolveCodexEngine('magpie');
 const resolveNativeExe = () => resolveCodexEngine('openai');
 // 解析允许派活的父目录，使用真实路径判断工作区归属。
 const allowedRoots = JSON.parse(process.env.CODEX_DELEGATE_ROOTS || '[]')
   .filter(root => path.isAbsolute(root) && existsSync(root))
   .map(root => realpathSync(root));
-const pluginRoot = path.dirname(fileURLToPath(import.meta.url));
 const pluginData = process.env.PLUGIN_DATA;
 const dataDir = pluginData || pluginRoot;
 const locks = path.join(dataDir, '.locks');

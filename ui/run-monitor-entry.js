@@ -1,7 +1,7 @@
 import { App } from '@modelcontextprotocol/ext-apps';
 import { createRunMonitorView } from './run-monitor-view.js';
 
-const app = new App({ name: 'codex-delegate-run-monitor', version: '2.0.1' }, {});
+const app = new App({ name: 'codex-delegate-run-monitor', version: __PLUGIN_VERSION__ }, {});
 const toast = document.getElementById('toast');
 let toastTimer;
 
