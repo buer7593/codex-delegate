@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { createRunMonitor } from './run-monitor.mjs';
+import { readSummary } from './sidecars/titlebar/summary.mjs';
 
 const delegatePath = fileURLToPath(new URL('./delegate.mjs', import.meta.url));
 
@@ -157,11 +158,21 @@ async function fakeCodexWithUsage() {
     type: 'item.completed',
     item: { type: 'file_change', changes: [{ path: 'demo.mjs', kind: 'update' }] },
   }));
+  const lastAgentMessage = process.env.FAKE_CODEX_AGENT_MESSAGE;
+  if (lastAgentMessage) {
+    for (const text of ['先执行检查。', lastAgentMessage]) {
+      console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }));
+    }
+  }
+  console.log(JSON.stringify({
+    type: 'item.completed',
+    item: { type: 'reasoning', text: '这是推理记录。' },
+  }));
   console.log(JSON.stringify({
     type: 'turn.completed',
     usage: { input_tokens: 2000, cached_input_tokens: 1500, output_tokens: 300 },
   }));
-  writeFileSync(args[args.indexOf('--output-last-message') + 1], JSON.stringify({
+  writeFileSync(args[args.indexOf('--output-last-message') + 1], process.env.FAKE_CODEX_EMPTY_RECEIPT ? ' \n' : JSON.stringify({
     taskStatus: 'done',
     summary: '带用量监控的测试完成',
   }));
@@ -214,6 +225,34 @@ async function monitorFixture(t, settings = {}) {
   await client.connect(transport);
   return { client, workspace, dataDir, release: () => writeFileSync(path.join(root, 'finish-work'), '') };
 }
+
+test('delegate and monitor finish successfully with a blank last-message file', async (t) => {
+  const receipt = { taskStatus: 'done', summary: '从 JSONL 恢复回执' };
+  for (const [agentMessage, status] of [[JSON.stringify(receipt), 'reported_done'], ['', 'completed_no_receipt']]) {
+    await t.test(status, async (t) => {
+      const { client, workspace, dataDir } = await monitorFixture(t, {
+        env: { FAKE_CODEX_EMPTY_RECEIPT: '1', FAKE_CODEX_AGENT_MESSAGE: agentMessage },
+      });
+      const { structuredContent: output, isError } = await client.callTool({
+        name: 'delegate', arguments: { workspace, task: '验证空回执兜底' },
+      });
+      assert.equal(output.status, status);
+      assert.equal(isError, false);
+      if (agentMessage) assert.equal(output.summary, receipt.summary);
+      else assert.match(output.summary, /1 个文件变更.*1 条命令.*未输出结构化回执/);
+
+      const { structuredContent: snapshot } = await client.callTool({ name: 'desk_get_runs', arguments: {} });
+      assert.equal(snapshot.activeCount, 0);
+      assert.equal(snapshot.runs[0].status, status);
+      assert.equal(snapshot.runs[0].summary, output.summary);
+      assert.equal(snapshot.runs[0].progress, 100);
+      const titlebar = readSummary(dataDir);
+      assert.equal(titlebar.count, 0);
+      assert.equal(titlebar.run.status, status);
+      assert.equal(titlebar.runs[0].summaryPreview, output.summary);
+    });
+  }
+});
 
 test('delegate MCP exposes desk_get_runs / desk_cancel_run and records turn usage', async (t) => {
   const { client, workspace } = await monitorFixture(t);

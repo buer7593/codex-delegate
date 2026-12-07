@@ -2,6 +2,7 @@ const MONITOR_STATUS_LABELS = {
   running: '运行中',
   cancelling: '中止中…',
   reported_done: '已完成',
+  completed_no_receipt: '已完成（缺回执）',
   blocked: '已阻塞',
   failed: '失败',
   timed_out: '已超时',
@@ -91,6 +92,7 @@ export function createRunMonitorView({ callTool, showToast, onActiveCount = () =
       execBadge.textContent = '空闲';
       execBadge.className = 'meta-pill monitor-exec-badge';
       statusBadge.textContent = '暂无派单';
+      statusBadge.className = 'meta-pill';
       modelBadge.hidden = effortBadge.hidden = fastBadge.hidden = true;
       $('monitorElapsed').textContent = '--';
       cancelBtn.hidden = true;
@@ -114,10 +116,12 @@ export function createRunMonitorView({ callTool, showToast, onActiveCount = () =
 
     const cancelling = current.status === 'cancelling' || cancellingRunId === current.runId;
     const isRunning = isActive(current.status);
+    const missingReceipt = current.status === 'completed_no_receipt';
     const execType = current.executor === 'dsh' ? 'dsh' : 'codex';
     execBadge.textContent = execType === 'dsh' ? 'DSH' : 'Codex';
     execBadge.className = `meta-pill monitor-exec-badge ${execType}`;
     statusBadge.textContent = cancelling ? MONITOR_STATUS_LABELS.cancelling : (MONITOR_STATUS_LABELS[current.status] || current.status);
+    statusBadge.className = missingReceipt ? 'monitor-status-pill warn' : 'meta-pill';
     modelBadge.hidden = !current.model;
     modelBadge.textContent = current.provider ? `${current.provider}/${current.model}` : current.model;
     effortBadge.hidden = !current.reasoningEffort;
@@ -133,7 +137,7 @@ export function createRunMonitorView({ callTool, showToast, onActiveCount = () =
     const pct = Math.max(0, Math.min(100, Number(current.progress) || 0));
     progressBar.style.width = `${pct}%`;
     const failed = ['failed', 'timed_out', 'cancelled', 'rejected'].includes(current.status);
-    progressBar.className = `progress-fill monitor-progress-fill ${execType}${isRunning ? ' running' : ''}${failed ? ' failed' : ''}`;
+    progressBar.className = `progress-fill monitor-progress-fill ${execType}${isRunning ? ' running' : ''}${failed ? ' failed' : ''}${missingReceipt ? ' amber' : ''}`;
     $('monitorProgressText').textContent = `${pct}%`;
     $('monitorWorkspace').textContent = current.workspace || '—';
     $('monitorSyncHint').textContent = activeCount > 0 ? '实时同步中' : open ? '等待新派单' : '暂无活跃派单';
@@ -244,7 +248,7 @@ export function createRunMonitorView({ callTool, showToast, onActiveCount = () =
       title.textContent = search ? task : '[' + executor + '] ' + task;
       title.title = task;
       const status = document.createElement('span');
-      status.className = 'meta-pill';
+      status.className = item.status === 'completed_no_receipt' ? 'monitor-status-pill warn' : 'meta-pill';
       if (search) status.dataset.executor = item.executor === 'dsh' ? 'dsh' : 'codex';
       status.textContent = (search ? executor + ' · ' : '') +
         (MONITOR_STATUS_LABELS[item.status] || item.status) + ' · ' + formatElapsed(item.elapsedMs);

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join } from 'node:path';
 
 const activeStatuses = new Set(['running', 'cancelling']);
-const finishedStatuses = new Set(['reported_done', 'failed', 'timed_out', 'blocked', 'cancelled', 'rejected']);
+const finishedStatuses = new Set(['reported_done', 'completed_no_receipt', 'failed', 'timed_out', 'blocked', 'cancelled', 'rejected']);
 const genericDirs = new Set(['worktree', 'client', 'src', 'app', 'web', 'frontend', 'backend', 'server', 'repo', 'data', 'dist', 'build']);
 const number = (value, max) => Number.isFinite(value) ? Math.max(0, Math.min(max, Math.round(value))) : 0;
 
