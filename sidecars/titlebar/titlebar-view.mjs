@@ -32,6 +32,7 @@ export function renderTitlebar(summary) {
     running: '运行中',
     cancelling: '中止中',
     reported_done: '已完成',
+    completed_no_receipt: '缺回执',
     failed: '失败',
     timed_out: '已超时',
     blocked: '已阻塞',
@@ -293,7 +294,8 @@ export function renderTitlebar(summary) {
         const titleWrap = document.createElement('div');
         titleWrap.className = 'run-title-wrap';
         const sdot = document.createElement('span');
-        const dotType = item.isActive ? 'running' : item.status === 'reported_done' ? 'done' : item.status === 'blocked' ? 'warn' : 'fail';
+        const warn = item.status === 'blocked' || item.status === 'completed_no_receipt';
+        const dotType = item.isActive ? 'running' : item.status === 'reported_done' ? 'done' : warn ? 'warn' : 'fail';
         sdot.className = 'sdot ' + dotType;
         const titleEl = document.createElement('span');
         titleEl.className = 'run-title';

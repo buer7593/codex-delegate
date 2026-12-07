@@ -178,6 +178,7 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
   let postTurnKilled = false;
   let exitGraceTimer;
   let postTurnTimer;
+  let lastAgentMessage = '';
   const changes = new Map();
   const commands = [];
   const lines = createInterface({ input: worker.stdout });
@@ -229,7 +230,10 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
         readError = error;
       }
       const effectiveExitCode = (postTurnKilled && turn === 'turn.completed') ? 0 : exitCode;
-      const interpreted = interpretReceipt({ raw, readError, spawnError, cancellation, exitCode: effectiveExitCode, turn });
+      const interpreted = interpretReceipt({
+        raw, readError, lastAgentMessage, spawnError, cancellation, exitCode: effectiveExitCode, turn,
+        fileChangeCount: changes.size, commands,
+      });
       const { status, summary } = interpreted;
       spawnError = interpreted.spawnError;
       let diff = '';
@@ -345,6 +349,7 @@ function runCodex({ runId, signal, workspace, executionWorkspace, isolatedCopy, 
         const thoughtText = typeof item.text === 'string'
           ? item.text
           : (Array.isArray(item.content) ? item.content.map(c => c?.text).filter(Boolean).join('\n') : '');
+        if (item.type === 'agent_message') lastAgentMessage = thoughtText;
         if (thoughtText) runMonitor.recordThought(runId, thoughtText);
       }
       if (item?.type === 'file_change') {
@@ -716,7 +721,7 @@ server.registerTool('delegate', {
         if (session?.threadId && output.status === 'failed' && !output.summary) {
           output.message = 'Codex 未能续聊此任务。请核对本地会话是否仍可用，以及 CLI 退出状态。';
         }
-        return result(output, output.status !== 'reported_done');
+        return result(output, !['reported_done', 'completed_no_receipt'].includes(output.status));
       } finally {
         if (scratch) {
           try { rmSync(scratch, { recursive: true, force: true }); }

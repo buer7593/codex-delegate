@@ -741,6 +741,7 @@ const MONITOR_STATUS_LABELS = {
   running: '执行中',
   cancelling: '中止中…',
   reported_done: '已完成',
+  completed_no_receipt: '已完成（缺回执）',
   blocked: '已阻塞',
   failed: '失败',
   timed_out: '已超时',
@@ -758,7 +759,7 @@ function isRunFailed(status) {
 
 function getRunTone(status) {
   if (isRunActive(status)) return 'running';
-  if (status === 'blocked') return 'warn';
+  if (status === 'blocked' || status === 'completed_no_receipt') return 'warn';
   if (isRunFailed(status)) return 'failed';
   return 'done';
 }
@@ -1206,9 +1207,7 @@ function renderMonitor(snapshot) {
   const elapsedLabel = formatMonitorElapsed(current.elapsedMs);
   if (isRunning) {
     $('monitorStageText').textContent = `等待命令结果 · ${cmds.length} 条命令`;
-  } else if (tone === 'warn') {
-    $('monitorStageText').textContent = `已阻塞 · ${cmds.length} 条命令`;
-  } else if (tone === 'failed') {
+  } else if (tone === 'warn' || tone === 'failed') {
     $('monitorStageText').textContent = `${MONITOR_STATUS_LABELS[current.status] || '已结束'} · ${cmds.length} 条命令`;
   } else {
     $('monitorStageText').textContent = `已完成执行 · ${cmds.length} 条命令 ✓`;
