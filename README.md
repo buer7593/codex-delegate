@@ -65,7 +65,7 @@ npm run build:ui
 npm test
 ```
 
-`delegate.mjs` 注册派活与隔离副本管理工具，`task-sessions.mjs` 管理本地续聊索引，`git-isolation.mjs` 提供 Git 独立副本创建/采集/合回/清理，`run-monitor.mjs` 记录实时监控状态，`model-settings.mjs` 和 `desk-backend.mjs` 提供控制台数据，`ui/` 保存控制台源码。构建生成 `ui/model-settings.html` 和 `ui/run-monitor.html`。测试使用隔离的模拟 Codex 进程与临时 Git 仓库检查默认派活、会话隔离、只读转写入、独立副本和实时监控流程。
+`delegate.mjs` 注册派活与隔离副本管理工具，`task-sessions.mjs` 管理本地续聊索引，`git-isolation.mjs` 提供 Git 独立副本创建/采集/合回/清理，`run-monitor.mjs` 记录实时监控状态，`model-settings.mjs` 和 `desk-backend.mjs` 提供控制台数据，`ui/` 保存控制台源码与预构建产物 `ui/model-settings.html`、`ui/run-monitor.html`（修改 `ui/` 源码后需执行 `npm run build:ui` 并同步提交产物，保证远端拉取即生效）。测试使用隔离的模拟 Codex 进程与临时 Git 仓库检查默认派活、会话隔离、只读转写入、独立副本和实时监控流程。
 
 ## 上游署名
 
