@@ -136,6 +136,7 @@ async function fakeCodexWithUsage() {
     for await (const _chunk of process.stdin) { /* 消费提示词 */ }
   }
   const gate = process.env.FAKE_WORK_GATE;
+  if (gate) writeFileSync(gate + '.started', '');
   const deadline = Date.now() + 10000;
   while (gate && !existsSync(gate)) {
     if (Date.now() >= deadline) throw new Error('测试未释放模拟作业');
@@ -223,7 +224,18 @@ async function monitorFixture(t, settings = {}) {
   });
 
   await client.connect(transport);
-  return { client, workspace, dataDir, release: () => writeFileSync(path.join(root, 'finish-work'), '') };
+  const gate = path.join(root, 'finish-work');
+  return {
+    client, workspace, dataDir,
+    release: () => writeFileSync(gate, ''),
+    async waitForWorker() {
+      const deadline = Date.now() + 5000;
+      while (!existsSync(gate + '.started')) {
+        assert.ok(Date.now() < deadline, 'mock worker did not start');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    },
+  };
 }
 
 test('delegate and monitor finish successfully with a blank last-message file', async (t) => {
@@ -317,12 +329,13 @@ test('Codex continues across timed-out and cancelled waits, keeping its lock unt
 });
 
 test('DSH accepts immediate background dispatch and can be explicitly stopped', async (t) => {
-  const { client, workspace } = await monitorFixture(t, { gated: true });
+  const { client, workspace, waitForWorker } = await monitorFixture(t, { gated: true });
   const call = (name, args) => client.callTool({ name, arguments: args });
   const { structuredContent } = await call('delegate_dsh', { workspace, task: '模拟后台 DSH 长任务', background: true });
   assert.equal(structuredContent.status, 'running_in_background');
   const { runId } = structuredContent;
-  const waited = await call('wait_for_job', { runId, waitSeconds: 1 });
+  await waitForWorker();
+  const waited = await call('wait_for_job', { runId, waitSeconds: 0 });
   assert.equal(waited.structuredContent.status, 'running_in_background');
   assert.equal((await call('cancel_job', { runId })).structuredContent.status, 'cancelling');
   const done = await call('wait_for_job', { runId, waitSeconds: 5 });

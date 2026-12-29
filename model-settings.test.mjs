@@ -1,4 +1,6 @@
 import { test } from 'node:test';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -63,17 +65,39 @@ test('desk-backend persists DSH settings and computes DeepSeek pricing tier', ()
 });
 
 
-test('agent availability returns promptly without DSH_CLI_PATH', () => {
-  const previous = process.env.DSH_CLI_PATH;
-  delete process.env.DSH_CLI_PATH;
+test('agent availability returns before the DSH probe completes and reuses it', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'availability-'));
+  const env = process.env;
+  const pending = [];
+  const synchronous = [];
   try {
-    const start = performance.now();
-    const availability = detectAgentAvailability();
-    assert.ok(performance.now() - start < 200, 'availability check must not block on system probes');
-    assert.equal(typeof availability.dsh.installed, 'boolean');
+    // Leave no installed binary or per-user state for the probe to discover.
+    process.env = { LOCALAPPDATA: root, ProgramFiles: root, ProgramW6432: root };
+    for (const name of ['spawnSync', 'execFileSync', 'execSync']) {
+      t.mock.method(childProcess, name, () => {
+        synchronous.push(name);
+        throw new Error('unexpected synchronous probe');
+      });
+    }
+    t.mock.method(childProcess, 'execFile', (_command, _args, _options, done) => pending.push(done));
+    syncBuiltinESMExports();
+
+    // Keep this test's probe cache separate from the other settings tests.
+    const { detectAgentAvailability: detect } = await import('./desk-backend.mjs?availability-test');
+    const options = { codexHome: root, dshHome: root, codexInstalled: false };
+    assert.equal(detect(options).dsh.installed, false);
+    assert.equal(detect(options).dsh.installed, false);
+    assert.equal(pending.length, 1, 'concurrent checks must share the pending probe');
+    pending[0](null, process.execPath);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(detect(options).dsh.installed, true);
+    assert.equal(pending.length, 1);
+    assert.deepEqual(synchronous, []);
   } finally {
-    if (previous === undefined) delete process.env.DSH_CLI_PATH;
-    else process.env.DSH_CLI_PATH = previous;
+    process.env = env;
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
